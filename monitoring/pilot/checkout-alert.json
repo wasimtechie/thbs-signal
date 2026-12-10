@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "v2alpha1",
+  "alert": "BT pilot checkout error rate",
+  "alertType": "METRIC_BASED_ALERT",
+  "ruleType": "threshold_rule",
+  "description": "The synthetic checkout batch exceeded a 5% error rate.",
+  "labels": {
+    "team": "bt-pilot",
+    "service": "bt-pilot-checkout"
+  },
+  "condition": {
+    "selectedQueryName": "A",
+    "compositeQuery": {
+      "panelType": "graph",
+      "queryType": "builder",
+      "queries": [
+        {
+          "type": "builder_query",
+          "spec": {
+            "name": "A",
+            "signal": "metrics",
+            "stepInterval": 60,
+            "filter": { "expression": "service.name = 'bt-pilot-checkout'" },
+            "aggregations": [
+              {
+                "metricName": "bt.pilot.error_rate",
+                "timeAggregation": "max",
+                "spaceAggregation": "max"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "thresholds": {
+      "kind": "basic",
+      "spec": [
+        {
+          "name": "warning",
+          "target": 5,
+          "op": "above",
+          "matchType": "at_least_once",
+          "channels": []
+        }
+      ]
+    }
+  },
+  "evaluation": {
+    "kind": "rolling",
+    "spec": { "evalWindow": "5m", "frequency": "1m" }
+  },
+  "notificationSettings": {
+    "usePolicy": true
+  }
+}

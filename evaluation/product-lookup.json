@@ -1,0 +1,54 @@
+{
+  "name": "product-lookup-eval-v1",
+  "description": "Catalog prices, stock status, SKU normalization, and missing SKUs.",
+  "items": [
+    {
+      "id": "product-lookup-eval-v1-mug-price",
+      "input": { "question": "What is the price of MUG-101? Reply with the USD price only, including the dollar sign and two decimal places." },
+      "expectedOutput": {
+        "answer": "$14.00",
+        "lookupResult": { "name": "Ceramic mug", "priceUsd": 14, "inStock": true }
+      }
+    },
+    {
+      "id": "product-lookup-eval-v1-notebook-price",
+      "input": { "question": "What is the price of NOTE-202? Reply with the USD price only, including the dollar sign and two decimal places." },
+      "expectedOutput": {
+        "answer": "$9.00",
+        "lookupResult": { "name": "Lined notebook", "priceUsd": 9, "inStock": false }
+      }
+    },
+    {
+      "id": "product-lookup-eval-v1-in-stock",
+      "input": { "question": "Is MUG-101 in stock? Reply with Yes or No only." },
+      "expectedOutput": {
+        "answer": "Yes",
+        "lookupResult": { "name": "Ceramic mug", "priceUsd": 14, "inStock": true }
+      }
+    },
+    {
+      "id": "product-lookup-eval-v1-out-of-stock",
+      "input": { "question": "Is NOTE-202 in stock? Reply with Yes or No only." },
+      "expectedOutput": {
+        "answer": "No",
+        "lookupResult": { "name": "Lined notebook", "priceUsd": 9, "inStock": false }
+      }
+    },
+    {
+      "id": "product-lookup-eval-v1-lowercase-sku",
+      "input": { "question": "Look up sku mug-101 and reply with only its product name." },
+      "expectedOutput": {
+        "answer": "Ceramic mug",
+        "lookupResult": { "name": "Ceramic mug", "priceUsd": 14, "inStock": true }
+      }
+    },
+    {
+      "id": "product-lookup-eval-v1-missing-sku",
+      "input": { "question": "Look up SKU UNKNOWN-999. If the SKU is missing, reply exactly with SKU not found." },
+      "expectedOutput": {
+        "answer": "SKU not found",
+        "lookupResult": { "error": "SKU not found in the demo catalog." }
+      }
+    }
+  ]
+}

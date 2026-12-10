@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f6f3">
+  <title>Signal · BT monitoring pilot</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="app" class="app">
+    <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
+      <a href="#overview" class="brand">
+        <img src="/assets/mark.svg" width="38" height="38" alt="">
+        <span><strong>Signal</strong><small>BT monitoring pilot</small></span>
+      </a>
+      <nav id="navigation" aria-label="Monitoring"></nav>
+      <div class="sidebar-footer">
+        <div class="source-card">
+          <span class="source-icon" data-icon="activity"></span>
+          <span><strong id="source-name">Telemetry</strong><small id="source-detail">Local pilot workspace</small></span>
+        </div>
+        <a class="nav-link footer-link" href="#setup"><span data-icon="settings"></span>Pilot setup</a>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <button class="square-button mobile-nav" id="mobile-nav" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false" data-icon="menu"></button>
+          <span class="crumb-root">Workspace</span><span data-icon="chevron-right" class="crumb-divider"></span><strong id="breadcrumb">Overview</strong>
+        </div>
+        <div class="top-actions">
+          <button class="search-trigger" id="open-search" aria-label="Search workspace"><span data-icon="search"></span><span>Search workspace…</span><kbd>⌘ K</kbd></button>
+          <button class="square-button notifications" id="open-alerts" aria-label="View alerts"><span data-icon="bell"></span><i id="notification-dot" hidden></i></button>
+          <span class="header-divider"></span>
+          <span class="avatar" aria-label="BT pilot workspace">BT</span>
+        </div>
+      </header>
+      <main id="main" tabindex="-1">
+        <div id="filters" class="filters">
+          <span class="pilot-label"><i></i> Pilot workspace</span>
+          <div class="filter-actions">
+            <label id="environment-control" class="select-control"><span data-icon="layers"></span><select id="environment" aria-label="Environment"><option value="production">Production demo</option><option value="staging">Staging demo</option></select><span data-icon="chevron-down"></span></label>
+            <label class="select-control"><span data-icon="clock"></span><select id="range" aria-label="Time range"><option value="15m">Last 15 minutes</option><option value="1h">Last hour</option><option value="6h">Last 6 hours</option><option value="24h" selected>Last 24 hours</option><option value="7d">Last 7 days</option></select><span data-icon="chevron-down"></span></label>
+            <button class="square-button refresh" id="refresh" aria-label="Refresh telemetry" title="Refresh telemetry" data-icon="refresh"></button>
+          </div>
+        </div>
+        <div id="content" aria-busy="true"><p class="loading">Loading pilot telemetry…</p></div>
+      </main>
+    </div>
+  </div>
+  <dialog id="search-dialog" class="search-dialog" aria-labelledby="search-title">
+    <div class="search-head"><span data-icon="search"></span><input id="search-input" type="search" placeholder="Search pages and services" aria-label="Search pages and services"><form method="dialog"><button class="square-button" aria-label="Close search" data-icon="x"></button></form></div>
+    <div class="search-body"><h2 id="search-title">Quick navigation</h2><div id="search-results"></div></div>
+  </dialog>
+  <dialog id="detail-dialog" class="detail-dialog" aria-labelledby="detail-title">
+    <div class="detail-head"><div><p id="detail-kind"></p><h2 id="detail-title"></h2></div><form method="dialog"><button class="square-button" aria-label="Close details" data-icon="x"></button></form></div>
+    <div id="detail-body"></div>
+  </dialog>
+  <div class="toast" id="toast" role="status"></div>
+</body>
+</html>

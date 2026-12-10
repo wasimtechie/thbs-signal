@@ -1,0 +1,48 @@
+apiVersion: v1alpha1
+kind: Installation
+metadata:
+  name: bt-signal
+spec:
+  deployment:
+    flavor: compose
+    mode: docker
+  signoz:
+    spec:
+      image: signoz/signoz:v0.153.0
+  ingester:
+    spec:
+      image: signoz/signoz-otel-collector:v0.166.0
+  metastore:
+    kind: postgres
+    spec:
+      image: postgres:15.20
+  patches:
+    - target: deployment/compose.yaml
+      operations:
+        - op: replace
+          path: /services/bt-signal-signoz-0/ports
+          value: ["127.0.0.1:8080:8080"]
+        - op: replace
+          path: /services/ingester/ports
+          value: ["127.0.0.1:4318:4318"]
+        - op: replace
+          path: /services/bt-signal-metastore-postgres-0/environment/1
+          value: "POSTGRES_PASSWORD=${SIGNOZ_LOCAL_POSTGRES_PASSWORD:?Set the local PostgreSQL password}"
+        - op: replace
+          path: /services/bt-signal-signoz-0/environment/0
+          value: "SIGNOZ_SQLSTORE_POSTGRES_DSN=postgres://signoz:${SIGNOZ_LOCAL_POSTGRES_PASSWORD:?Set the local PostgreSQL password}@bt-signal-metastore-postgres-0:5432/signoz?sslmode=disable"
+        - op: add
+          path: /services/bt-signal-signoz-0/environment/-
+          value: SIGNOZ_STATSREPORTER_ENABLED=false
+        - op: add
+          path: /services/bt-signal-signoz-0/environment/-
+          value: SIGNOZ_USER_ROOT_ENABLED=true
+        - op: add
+          path: /services/bt-signal-signoz-0/environment/-
+          value: SIGNOZ_USER_ROOT_ORG_NAME=BT Signal local
+        - op: add
+          path: /services/bt-signal-signoz-0/environment/-
+          value: "SIGNOZ_USER_ROOT_EMAIL=${SIGNOZ_LOCAL_ADMIN_EMAIL:?Set the local admin email}"
+        - op: add
+          path: /services/bt-signal-signoz-0/environment/-
+          value: "SIGNOZ_USER_ROOT_PASSWORD=${SIGNOZ_LOCAL_ADMIN_PASSWORD:?Set the local admin password}"

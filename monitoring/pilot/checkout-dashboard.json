@@ -1,0 +1,200 @@
+{
+  "schemaVersion": "v6",
+  "generateName": true,
+  "image": "",
+  "tags": [
+    {
+      "key": "environment",
+      "value": "pilot"
+    }
+  ],
+  "spec": {
+    "display": {
+      "name": "BT pilot checkout",
+      "description": "Request rate, error rate and p95 latency from the synthetic pilot emitter."
+    },
+    "panels": {
+      "1b1836be-be89-4ba0-9bc3-95eebc8d3a45": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Request rate (req/s)"
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "chartAppearance": {
+                "lineInterpolation": "linear",
+                "showPoints": true
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "stepInterval": 60,
+                    "filter": {
+                      "expression": "service.name = 'bt-pilot-checkout'"
+                    },
+                    "aggregations": [
+                      {
+                        "metricName": "bt.pilot.request_rate",
+                        "timeAggregation": "avg",
+                        "spaceAggregation": "max",
+                        "reduceTo": "last"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "615768e5-3596-4f41-86d3-e3f4719ebe53": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Error rate (%)"
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "chartAppearance": {
+                "lineInterpolation": "linear",
+                "showPoints": true
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "stepInterval": 60,
+                    "filter": {
+                      "expression": "service.name = 'bt-pilot-checkout'"
+                    },
+                    "aggregations": [
+                      {
+                        "metricName": "bt.pilot.error_rate",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "max",
+                        "reduceTo": "last"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "254b7e44-44b4-495d-8b74-a0155f825817": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "p95 latency (ms)"
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "chartAppearance": {
+                "lineInterpolation": "linear",
+                "showPoints": true
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "stepInterval": 60,
+                    "filter": {
+                      "expression": "service.name = 'bt-pilot-checkout'"
+                    },
+                    "aggregations": [
+                      {
+                        "metricName": "bt.pilot.request_latency_p95",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "max",
+                        "reduceTo": "last"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/1b1836be-be89-4ba0-9bc3-95eebc8d3a45"
+              }
+            },
+            {
+              "x": 4,
+              "y": 0,
+              "width": 4,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/615768e5-3596-4f41-86d3-e3f4719ebe53"
+              }
+            },
+            {
+              "x": 8,
+              "y": 0,
+              "width": 4,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/254b7e44-44b4-495d-8b74-a0155f825817"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "variables": []
+  }
+}

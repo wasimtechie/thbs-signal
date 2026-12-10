@@ -1,0 +1,39 @@
+# Overlay for the official signoz/signoz Helm chart v1.0.1.
+# All named Secrets are provisioned by the pilot environment.
+signoz:
+  image:
+    tag: v0.153.0
+  service:
+    type: ClusterIP
+  ingress:
+    enabled: false
+  env:
+    signoz_statsreporter_enabled: "false"
+
+otelCollector:
+  image:
+    tag: v0.166.0
+  service:
+    type: ClusterIP
+
+clickhouse:
+  image:
+    tag: "25.12.5"
+  service:
+    type: ClusterIP
+  existingSecret: bt-pilot-clickhouse
+
+keeper:
+  image:
+    tag: "25.12.5"
+
+postgresql:
+  enabled: true
+  image:
+    tag: "15.20"
+  service:
+    type: ClusterIP
+  auth:
+    existingSecret: bt-pilot-postgres
+  persistence:
+    enabled: true

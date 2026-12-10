@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.pulse-models/
+monitoring/local/pours/
+monitoring/local/casting.yaml.lock

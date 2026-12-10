@@ -1,0 +1,34 @@
+{
+  "name": "ai-monitoring",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env agent.js",
+    "evaluate": "node --env-file-if-exists=.env evaluate.js",
+    "monitoring": "node monitoring/server.js",
+    "monitoring:emit": "node --env-file-if-exists=.env monitoring/pilot/emit.js",
+    "monitoring:live": "node --env-file=.env.signoz-local monitoring/server.js",
+    "monitoring:stream": "node --env-file=.env.signoz-local monitoring/pilot/emit.js --watch",
+    "monitoring:p0:init": "node monitoring/p0/init.js",
+    "monitoring:p0:model-init": "node monitoring/p0/model-init.js",
+    "monitoring:p0": "node --env-file=.env.signoz-local --env-file=.env.network-pulse monitoring/server.js",
+    "monitoring:p0:check": "node --env-file=.env.network-pulse --test monitoring/p0/scenario.test.js",
+    "monitoring:p0:network-check": "node --env-file=.env.signoz-local --test monitoring/p0/network.test.js",
+    "monitoring:p0:live-check": "node --env-file=.env.network-pulse --test monitoring/p0/live.test.js",
+    "monitoring:p0:signoff": "npm run monitoring:p0:check && npm run monitoring:p0:network-check && npm run monitoring:p0:live-check && npm run monitoring:p0:signoff-check",
+    "monitoring:p0:signoff-check": "node --env-file=.env.network-pulse --test monitoring/p0/signoff.test.js",
+    "monitoring:p0:verify-source": "node monitoring/p0/check-source.js"
+  },
+  "dependencies": {
+    "@langfuse/client": "^6.2.0",
+    "@langfuse/openai": "^6.2.0",
+    "@langfuse/otel": "^6.2.0",
+    "@langfuse/tracing": "^6.2.0",
+    "@opentelemetry/sdk-node": ">=0.202.0 <0.300.0",
+    "openai": "^6.0.0"
+  }
+}

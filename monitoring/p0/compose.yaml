@@ -1,0 +1,196 @@
+name: network-pulse-p0
+services:
+  database:
+    image: postgres:15.20
+    environment:
+      POSTGRES_DB: pulse
+      POSTGRES_USER: pulse
+      POSTGRES_PASSWORD: ${PULSE_DB_PASSWORD:?Run npm run monitoring:p0:init}
+    volumes:
+      - operational-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pulse", "-d", "pulse"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  api:
+    build: .
+    image: network-pulse-p0:local
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      PULSE_DB_PASSWORD: ${PULSE_DB_PASSWORD:?Run npm run monitoring:p0:init}
+      PULSE_VIEWER_KEY: ${PULSE_VIEWER_KEY:?Run npm run monitoring:p0:init}
+      PULSE_SESSION_KEY: ${PULSE_SESSION_KEY:?Run npm run monitoring:p0:init}
+      PULSE_OPERATOR_PASSWORD: ${PULSE_OPERATOR_PASSWORD:?Run npm run monitoring:p0:init}
+      PULSE_APPROVER_PASSWORD: ${PULSE_APPROVER_PASSWORD:?Run npm run monitoring:p0:init}
+      PULSE_COLLECTOR_KEY: ${PULSE_COLLECTOR_KEY:?Run npm run monitoring:p0:init}
+      PULSE_WORKLOAD_KEY: ${PULSE_WORKLOAD_KEY:?Run npm run monitoring:p0:init}
+    ports:
+      - "127.0.0.1:4180:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  worker:
+    image: network-pulse-p0:local
+    pull_policy: never
+    depends_on:
+      api:
+        condition: service_healthy
+      checkout-edge:
+        condition: service_healthy
+    command: ["python", "worker.py"]
+    environment:
+      PULSE_DB_PASSWORD: ${PULSE_DB_PASSWORD:?Run npm run monitoring:p0:init}
+      PULSE_OTLP_URL: http://bt-signal-ingester:4318
+      PULSE_WORKLOAD_KEY: ${PULSE_WORKLOAD_KEY:?Run npm run monitoring:p0:init}
+      PULSE_ALERT_WEBHOOK_URL: ${PULSE_ALERT_WEBHOOK_URL:-}
+      PULSE_RECOVERY_KEY: ${PULSE_RECOVERY_KEY:?Run npm run monitoring:p0:init}
+    networks:
+      - default
+      - signoz
+    restart: unless-stopped
+  agent-worker:
+    image: network-pulse-p0:local
+    pull_policy: never
+    depends_on:
+      api:
+        condition: service_healthy
+      model:
+        condition: service_started
+    command: ["python", "worker.py", "agents"]
+    environment:
+      PULSE_DB_PASSWORD: ${PULSE_DB_PASSWORD:?Run npm run monitoring:p0:init}
+      PULSE_OTLP_URL: http://bt-signal-ingester:4318
+      PULSE_MODEL_PRICE_VERSION: ${PULSE_MODEL_PRICE_VERSION:-local-v1}
+    networks:
+      - default
+      - inference
+      - signoz
+    restart: unless-stopped
+  model:
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:a43fd2e2f8bb0caf7cf5ba80cbd017e4ba350ee72cfa91dcde8777b6950b444b
+    command: ["--model", "/models/qwen2.5-0.5b-instruct-q4_k_m.gguf", "--alias", "qwen2.5-0.5b-instruct-q4_k_m", "--host", "0.0.0.0", "--port", "8080", "--ctx-size", "1024", "--parallel", "1", "--threads", "2", "--no-webui", "--log-disable"]
+    volumes:
+      - type: bind
+        source: ../../.pulse-models
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - inference
+    restart: unless-stopped
+  alert-worker:
+    image: network-pulse-p0:local
+    pull_policy: never
+    depends_on:
+      api:
+        condition: service_healthy
+      alert-receiver:
+        condition: service_started
+    command: ["python", "alert_delivery.py"]
+    environment:
+      PULSE_DB_PASSWORD: ${PULSE_DB_PASSWORD:?Run npm run monitoring:p0:init}
+      PULSE_ALERT_WEBHOOK_URL: ${PULSE_ALERT_WEBHOOK_URL:-}
+      PULSE_ALERT_SIGNING_KEY: ${PULSE_ALERT_SIGNING_KEY:?Run npm run monitoring:p0:init}
+    networks:
+      - default
+      - alert-sandbox
+    restart: unless-stopped
+  alert-receiver:
+    image: network-pulse-p0:local
+    pull_policy: never
+    command: ["uvicorn", "alert_receiver:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      PULSE_ALERT_SIGNING_KEY: ${PULSE_ALERT_SIGNING_KEY:?Run npm run monitoring:p0:init}
+    volumes:
+      - sandbox-alert-receipts:/var/lib/pulse-alerts
+    networks:
+      - alert-sandbox
+    restart: unless-stopped
+  checkout-edge:
+    image: network-pulse-p0:local
+    pull_policy: never
+    depends_on:
+      checkout-service:
+        condition: service_healthy
+    command: ["uvicorn", "checkout_app:edge", "--host", "0.0.0.0", "--no-access-log"]
+    environment:
+      PULSE_WORKLOAD_KEY: ${PULSE_WORKLOAD_KEY:?Run npm run monitoring:p0:init}
+    healthcheck: &checkout-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  checkout-service:
+    image: network-pulse-p0:local
+    pull_policy: never
+    depends_on:
+      api:
+        condition: service_healthy
+      sandbox-service:
+        condition: service_healthy
+    command: ["uvicorn", "checkout_app:checkout", "--host", "0.0.0.0", "--no-access-log"]
+    environment:
+      PULSE_DB_PASSWORD: ${PULSE_DB_PASSWORD:?Run npm run monitoring:p0:init}
+      PULSE_WORKLOAD_KEY: ${PULSE_WORKLOAD_KEY:?Run npm run monitoring:p0:init}
+    healthcheck: *checkout-health
+    restart: unless-stopped
+  sandbox-service:
+    image: network-pulse-p0:local
+    pull_policy: never
+    command: ["uvicorn", "sandbox_service:app", "--host", "0.0.0.0", "--no-access-log"]
+    environment:
+      PULSE_RECOVERY_KEY: ${PULSE_RECOVERY_KEY:?Run npm run monitoring:p0:init}
+      PULSE_WORKLOAD_KEY: ${PULSE_WORKLOAD_KEY:?Run npm run monitoring:p0:init}
+    volumes:
+      - sandbox-effects:/var/lib/pulse-effects
+    healthcheck: *checkout-health
+    restart: unless-stopped
+  network-collector:
+    image: network-pulse-p0:local
+    pull_policy: never
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["python", "network_collector.py"]
+    environment:
+      PULSE_COLLECTOR_KEY: ${PULSE_COLLECTOR_KEY:?Run npm run monitoring:p0:init}
+      PULSE_SNMP_COMMUNITY: ${PULSE_SNMP_COMMUNITY:?Run npm run monitoring:p0:init}
+    volumes:
+      - collector-spool:/var/lib/pulse-collector
+    networks:
+      - default
+      - device-lab
+    restart: unless-stopped
+  device-simulator:
+    image: network-pulse-p0:local
+    pull_policy: never
+    depends_on:
+      - network-collector
+    command: ["python", "device_simulator.py"]
+    environment:
+      PULSE_SNMP_COMMUNITY: ${PULSE_SNMP_COMMUNITY:?Run npm run monitoring:p0:init}
+    networks:
+      - device-lab
+    restart: unless-stopped
+networks:
+  inference:
+    internal: true
+  alert-sandbox:
+    internal: true
+  device-lab:
+    internal: true
+  signoz:
+    external: true
+    name: bt-signal-network
+volumes:
+  sandbox-effects:
+  operational-data:
+  collector-spool:
+  sandbox-alert-receipts:
