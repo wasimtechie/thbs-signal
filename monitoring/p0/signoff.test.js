@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -101,10 +102,11 @@ test('P0 sign-off beyond the standard integration suites', { timeout: 300_000 },
       const detail = await until(async () => {
         const response = await fetch(origin + '/api/trace?scope=p0&range=1h&id=' + unrelated.trace_id,
           { signal: AbortSignal.timeout(15_000) });
-        return response.ok && response.json();
-      }, 'The independent catalogue trace did not reach SigNoz.');
+        if (!response.ok) return;
+        const snapshot = await response.json();
+        return snapshot.logs.some((entry) => entry.service === 'bt-p0-catalogue') && snapshot;
+      }, 'The independent catalogue trace and logs did not reach SigNoz.');
       assert.deepEqual(detail.spans.map((span) => span.service), ['bt-p0-catalogue']);
-      assert.ok(detail.logs.some((entry) => entry.service === 'bt-p0-catalogue'));
       assert.equal(network.incident.status, 'new');
       assert.equal((await api(`incidents/${networkScenario}/acknowledge`, { token: operator, body: {} })).status, 'acknowledged');
       assert.equal((await api(`incidents/${networkScenario}/investigate`, { token: operator, body: {} })).status, 'investigating');
@@ -154,6 +156,92 @@ test('P0 sign-off beyond the standard integration suites', { timeout: 300_000 },
     assert.equal(await sql(`SELECT count(*) FROM agent_observations WHERE trace_id='${traceId}'`), '7');
     assert.equal(await sql(`SELECT count(*) FROM network_telemetry_outbox WHERE payloads::text LIKE '%${syntheticSecret}%'`), '0');
     assert.ok(!JSON.stringify(current).includes(syntheticSecret));
+    const history = await api('agent-monitor');
+    const observations = history.observations.filter((event) => event.trace_id === traceId);
+    assert.equal(observations.length, 7);
+    assert.equal(observations.filter((event) => event.identity_state === 'active').length, 5);
+    assert.ok(observations.every((event) => event.run_id === run && event.action === 'tool.inspect'));
+    assert.ok(!JSON.stringify(history).includes(syntheticSecret));
+  });
+
+  await t.test('operator dataset uploads ground the local reviewer and appear in run history', async () => {
+    assert.ok(networkScenario);
+    const original = await until(async () => {
+      const row = await workspace(networkScenario);
+      return row.agent_job?.completed_at && row.agent_job.id;
+    }, 'The original model run did not complete.');
+    const csv = {
+      name: 'Sign-off CSV', filename: 'reference.csv',
+      content: 'title,content\r\n"État, lien","Use the status probe.\r\nReview link events."',
+    };
+    const title = 'Checkout 503 latency SNMP dependency';
+    const marker = 'P0_REFERENCE_' + hex();
+    const jsonl = {
+      name: 'Sign-off JSONL', filename: 'reference.jsonl',
+      content: [
+        { title, content: 'Review checkout HTTP 503, latency, dependency and SNMP evidence. ' + marker },
+        { title: 'Other topic', content: 'État '.repeat(800).trim() },
+      ].map((row) => JSON.stringify(row)).join('\n'),
+    };
+    const uploaded = [];
+    const runTriage = async () => {
+      const { id } = await api('incidents/' + networkScenario + '/triage', {
+        token: operator, status: 202, body: { request_id: uuid() },
+      });
+      return until(async () => {
+        const { sessions } = await api('agent-monitor');
+        const session = sessions.find((row) => row.id === id);
+        return session?.delivered_at && session;
+      }, 'The model run did not export telemetry.');
+    };
+    await api('knowledge', { body: csv, status: 401 });
+    await api('knowledge', { token: approver, body: csv, status: 403 });
+    await api('knowledge', { token: operator, body: { ...csv, content: 'title\nMissing content' }, status: 422 });
+    try {
+      for (const dataset of [csv, jsonl]) {
+        const row = await api('knowledge', { token: operator, body: dataset, status: 201 });
+        uploaded.push(row.id);
+        assert.equal(row.enabled, false);
+        assert.equal(row.row_count, dataset === csv ? 1 : 2);
+      }
+      const state = (enabled, token = operator, status = 200) =>
+        api('knowledge/' + uploaded[1] + '/availability', { token, body: { enabled }, status });
+      await state(true, approver, 403);
+      assert.equal((await state(true)).enabled, true);
+      const listed = (await api('knowledge')).datasets.find((row) => row.id === uploaded[1]);
+      assert.equal(listed.enabled, true);
+      assert.ok(!JSON.stringify(listed).includes(marker));
+      const session = await runTriage();
+      assert.equal(session.status, 'succeeded');
+      assert.equal(session.scenario_id, networkScenario);
+      const [parent, reviewer] = session.runs;
+      assert.equal(reviewer.parent_run_id, parent.id);
+      assert.ok(reviewer.activity.some((step) => step.kind === 'Retrieval' && step.outcome.includes(title)));
+      assert.ok(reviewer.model_calls[0].input_tokens > 0);
+      const trace = await until(async () => {
+        const response = await fetch(origin + '/api/trace?' + new URLSearchParams({
+          id: session.trace_id, range: '7d', scope: 'p0',
+        }), { signal: AbortSignal.timeout(15_000) });
+        if (!response.ok) return;
+        const detail = await response.json();
+        return detail.spans.some((span) => span.operation === 'knowledge.lookup') && detail;
+      }, 'Knowledge retrieval did not appear in local SigNoz.');
+      assert.ok(!JSON.stringify(trace).includes(marker));
+      assert.equal(await sql("SELECT count(*) FROM agent_telemetry_outbox WHERE id='" + session.id +
+        "' AND payloads::text LIKE '%" + marker + "%'"), '0');
+      await state(false);
+      const without = await runTriage();
+      assert.equal(without.status, 'succeeded');
+      assert.ok(without.runs.every((run) => run.activity.every((step) => !step.outcome.includes(title))));
+      assert.ok(reviewer.model_calls[0].input_tokens > without.runs[1].model_calls[0].input_tokens);
+      const history = (await api('agent-monitor')).sessions;
+      assert.ok([original, session.id, without.id].every((id) => history.some((row) => row.id === id)));
+    } finally {
+      for (const id of uploaded) {
+        assert.match(id, /^[0-9a-f-]{36}$/);
+        await sql("DELETE FROM knowledge_datasets WHERE id='" + id + "'");
+      }
+    }
   });
 
   await t.test('recovery cancellation, rollback escalation and replay after in-flight receipt', async () => {
@@ -312,7 +400,9 @@ test('P0 sign-off beyond the standard integration suites', { timeout: 300_000 },
         fetch(url, { signal: AbortSignal.timeout(12_000) })));
       assert.ok(responses.every((response) => response.ok));
     } finally {
-      await compose('start', 'network-collector');
+      // The one-shot topic initializer may have been removed since this stack booted.
+      // The running API and broker were deliberately left in place for this drill.
+      await compose('up', '-d', '--no-deps', '--wait', 'network-collector');
     }
     await until(async () => {
       const { collector, devices } = await api('network');
@@ -340,12 +430,13 @@ test('P0 sign-off beyond the standard integration suites', { timeout: 300_000 },
         'pg_dump -U pulse -Fc -d pulse -f "$dump"',
         'wc -c < "$dump"',
         'pg_restore -U pulse --exit-on-error -d "$1" "$dump"',
-        'psql -XqAt -U pulse -d "$1" -c "SELECT count(*) FROM schema_migrations"',
+        'psql -XqAt -U pulse -d "$1" -c "SELECT name FROM schema_migrations ORDER BY name"',
       ].join('\n'), 'p0-restore', restore);
-      const [bytes, migrations] = backup.stdout.trim().split('\n').map(Number);
-      assert.ok(bytes > 0);
-      assert.equal(migrations, 7);
-      subtest.diagnostic(`Restored ${bytes} bytes and ${migrations} migrations in ${Math.round(performance.now() - started)} ms including fresh seed verification`);
+      const [bytes, ...migrations] = backup.stdout.trim().split('\n');
+      assert.ok(Number(bytes) > 0);
+      assert.deepEqual(migrations, readdirSync(new URL('./migrations/', import.meta.url))
+        .filter((name) => name.endsWith('.sql')).sort());
+      subtest.diagnostic(`Restored ${bytes.trim()} bytes and ${migrations.length} migrations in ${Math.round(performance.now() - started)} ms including fresh seed verification`);
     } finally {
       for (const name of [fresh, restore]) await compose('exec', '-T', 'database', 'dropdb', '-U', 'pulse', '--if-exists', name);
     }

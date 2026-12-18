@@ -24,6 +24,8 @@ def stable(name, namespace=TENANT):
 
 
 def connect():
+    if os.getenv("PULSE_DATABASE_URL"):
+        return psycopg.connect(os.environ["PULSE_DATABASE_URL"], connect_timeout=4, row_factory=dict_row)
     return psycopg.connect(
         host="database", dbname=os.environ.get("PULSE_DB_NAME", "pulse"), user="pulse",
         password=os.environ["PULSE_DB_PASSWORD"], connect_timeout=3, row_factory=dict_row,
@@ -72,6 +74,8 @@ def initialize():
                 db.execute(migration.read_text())
                 db.execute("INSERT INTO schema_migrations VALUES (%s)", (migration.name,))
         db.execute("INSERT INTO tenants VALUES (%s,'Network Pulse local') ON CONFLICT DO NOTHING", (TENANT,))
+        if os.getenv("PULSE_INTERNAL_PILOT") == "1":
+            return
         seed_inventory(db)
         db.execute(
             """INSERT INTO service_objectives

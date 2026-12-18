@@ -1,0 +1,38 @@
+{"split":"train","field":"outcome","transcript":"The job is complete and the site is ready for handover.","expected":"completed"}
+{"split":"train","field":"outcome","transcript":"Work is all finished and I have closed the cabinet.","expected":"completed"}
+{"split":"train","field":"outcome","transcript":"The installation is partially complete and the final connector is outstanding.","expected":"partial"}
+{"split":"train","field":"outcome","transcript":"The visit is partial because the outside run is still outstanding.","expected":"partial"}
+{"split":"train","field":"outcome","transcript":"The job is blocked by the locked equipment room.","expected":"blocked"}
+{"split":"train","field":"outcome","transcript":"Work is blocked by the damaged duct.","expected":"blocked"}
+{"split":"train","field":"outcome","transcript":"The installation is on hold until the controller confirms the change.","expected":"hold"}
+{"split":"train","field":"outcome","transcript":"The visit was paused pending a permit.","expected":"hold"}
+{"split":"train","field":"outcome","transcript":"I referred the work to the network design team.","expected":"referred"}
+{"split":"train","field":"outcome","transcript":"The job has been referred to the escalation team.","expected":"referred"}
+{"split":"train","field":"outcome","transcript":"I think the job might be complete.","expected":null}
+{"split":"train","field":"outcome","transcript":"The earlier job was complete but I did not see this installation.","expected":null}
+{"split":"train","field":"outcome","transcript":"Has anyone confirmed whether the visit is complete?","expected":null}
+{"split":"train","field":"outcome","transcript":"The cabinet has a blue identification sticker.","expected":null}
+{"split":"train","field":"test_result","transcript":"The service test passed after I reseated the lead.","expected":"passed"}
+{"split":"train","field":"test_result","transcript":"The connectivity checks completed successfully on this visit.","expected":"passed"}
+{"split":"train","field":"test_result","transcript":"The final throughput test passed.","expected":"passed"}
+{"split":"train","field":"test_result","transcript":"The service test failed at the last step.","expected":"failed"}
+{"split":"train","field":"test_result","transcript":"The line verification failed after the reset.","expected":"failed"}
+{"split":"train","field":"test_result","transcript":"The service failed its final checks.","expected":"failed"}
+{"split":"train","field":"test_result","transcript":"I did not run the line test.","expected":"not_tested"}
+{"split":"train","field":"test_result","transcript":"I never tested the service on this visit.","expected":"not_tested"}
+{"split":"train","field":"test_result","transcript":"The connection has not been tested yet.","expected":"not_tested"}
+{"split":"train","field":"test_result","transcript":"I am not sure whether the test passed.","expected":null}
+{"split":"train","field":"test_result","transcript":"We need to check if today's line test passed.","expected":null}
+{"split":"train","field":"test_result","transcript":"The cabinet door was secured with a new latch.","expected":null}
+{"split":"test","field":"outcome","transcript":"The installation is finished and I handed over to the site lead.","expected":"completed"}
+{"split":"test","field":"outcome","transcript":"The visit is partially complete, with one cable run still to do.","expected":"partial"}
+{"split":"test","field":"outcome","transcript":"The work is blocked because the unearthed cabinet cannot be used.","expected":"blocked"}
+{"split":"test","field":"outcome","transcript":"The job is paused until the isolation window is agreed.","expected":"hold"}
+{"split":"test","field":"outcome","transcript":"I referred this visit to the civils team for follow-up.","expected":"referred"}
+{"split":"test","field":"outcome","transcript":"The dispatcher asked me to confirm whether the job was completed.","expected":null}
+{"split":"test","field":"test_result","transcript":"The network checks passed on the new circuit.","expected":"passed"}
+{"split":"test","field":"test_result","transcript":"The service failed the verification test on the return visit.","expected":"failed"}
+{"split":"test","field":"test_result","transcript":"No line test was performed at the premises.","expected":"not_tested"}
+{"split":"test","field":"test_result","transcript":"We did not test the spare connection.","expected":"not_tested"}
+{"split":"test","field":"test_result","transcript":"The engineer could not confirm whether the verification passed.","expected":null}
+{"split":"test","field":"test_result","transcript":"I replaced the label and locked the cabinet.","expected":null}

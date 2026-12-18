@@ -1,0 +1,7 @@
+**
+!package.json
+!monitoring/server.js
+!monitoring/p0-proxy.js
+!monitoring/signoz.js
+!monitoring/demo-data.js
+!monitoring/public/**

@@ -1,0 +1,111 @@
+1
+00:00:00,430 --> 00:00:02,609
+Two alarms, fifteen seconds apart.
+
+2
+00:00:02,624 --> 00:00:04,647
+Where did the fault begin?
+
+3
+00:00:06,270 --> 00:00:07,954
+Meet Signal. See your apps,
+
+4
+00:00:07,969 --> 00:00:10,667
+network and AI agents in one place.
+
+5
+00:00:12,200 --> 00:00:13,747
+Start with a slow checkout.
+
+6
+00:00:13,762 --> 00:00:16,926
+Follow the trace to the log that explains the delay.
+
+7
+00:00:18,320 --> 00:00:19,777
+See how devices connect,
+
+8
+00:00:19,792 --> 00:00:22,571
+with live polling, traps and system logs.
+
+9
+00:00:24,250 --> 00:00:25,905
+Discover approved devices.
+
+10
+00:00:25,920 --> 00:00:29,723
+Check their interfaces over a read-only SSH connection.
+
+11
+00:00:30,180 --> 00:00:32,969
+In this simulation, a router misses two polls.
+
+12
+00:00:32,984 --> 00:00:35,260
+Signal opens a major incident.
+
+13
+00:00:36,180 --> 00:00:38,898
+Fifteen seconds later, another router fails.
+
+14
+00:00:38,913 --> 00:00:41,307
+Their shared path points upstream.
+
+15
+00:00:42,210 --> 00:00:44,196
+Two good polls confirm recovery.
+
+16
+00:00:44,211 --> 00:00:47,121
+Replay both incidents, down to the second.
+
+17
+00:00:48,220 --> 00:00:51,227
+Ask the network copilot where latency is highest.
+
+18
+00:00:51,242 --> 00:00:53,677
+Check the evidence behind its answer.
+
+19
+00:00:54,230 --> 00:00:56,095
+See which agent reviewed the evidence,
+
+20
+00:00:56,110 --> 00:00:59,081
+how many tokens it used, and the estimated cost.
+
+21
+00:01:00,130 --> 00:01:02,601
+In Field Assist, inspect each model call,
+
+22
+00:01:02,616 --> 00:01:05,264
+from the input to the result and its confidence.
+
+23
+00:01:06,180 --> 00:01:08,466
+Upload examples, fine-tune the model,
+
+24
+00:01:08,481 --> 00:01:11,219
+then compare both versions on unseen data.
+
+25
+00:01:12,100 --> 00:01:13,725
+Monitor the data pipeline.
+
+26
+00:01:13,740 --> 00:01:17,030
+Test a ServiceNow handoff in a separate sandbox.
+
+27
+00:01:18,520 --> 00:01:19,330
+Signal.
+
+28
+00:01:19,345 --> 00:01:22,178
+From the first warning to confirmed recovery.

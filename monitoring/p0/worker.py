@@ -4,7 +4,7 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from uuid import uuid4
 
 from psycopg import sql
@@ -22,12 +22,25 @@ from workflow import CHECKOUT_RUNBOOK, allowed_payload
 logger = logging.getLogger("p0-worker")
 
 
+class NoTelemetryRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+telemetry_http = build_opener(NoTelemetryRedirect())
+
+
 def send_telemetry(payloads):
     endpoint = os.environ["PULSE_OTLP_URL"].rstrip("/")
+    headers = {"Content-Type": "application/json"}
+    if os.getenv("PULSE_OTLP_TOKEN"):
+        if not endpoint.startswith("https://"):
+            raise ValueError("Authenticated telemetry requires HTTPS.")
+        headers["Authorization"] = "Bearer " + os.environ["PULSE_OTLP_TOKEN"]
     for signal, payload in payloads.items():
         request = Request(f"{endpoint}/v1/{signal}", data=json.dumps(payload).encode(),
-                          headers={"Content-Type": "application/json"}, method="POST")
-        with urlopen(request, timeout=4) as response:
+                          headers=headers, method="POST")
+        with telemetry_http.open(request, timeout=4) as response:
             data = json.loads(response.read(65_536) or "{}")
             partial = data.get("partialSuccess") or {}
             if any(value not in (0, "0", "", None) for value in partial.values()):
@@ -286,7 +299,9 @@ def operational_worker():
                 next_probe = time.monotonic() + 15
                 periodic_probe()
             publish_once("telemetry_outbox", "scenario_id", keep_payload=True)
-            publish_once("network_telemetry_outbox", "id", keep_payload=False)
+            for _ in range(12):
+                if not publish_once("network_telemetry_outbox", "id", keep_payload=False):
+                    break
             publish_once("checkout_health_samples", "id", keep_payload=False)
         except Exception:
             logger.exception("The local worker will retry pending jobs.")
@@ -310,9 +325,21 @@ def agent_worker():
         time.sleep(1)
 
 
+def telemetry_worker():
+    while True:
+        try:
+            if not publish_once("network_telemetry_outbox", "id", keep_payload=False):
+                time.sleep(0.5)
+        except Exception:
+            logger.error("Telemetry delivery unavailable. Retrying.")
+            time.sleep(2)
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    if sys.argv[1:] == ["agents"]:
+    if sys.argv[1:] == ["telemetry"]:
+        telemetry_worker()
+    elif sys.argv[1:] == ["agents"]:
         agent_worker()
     else:
         operational_worker()

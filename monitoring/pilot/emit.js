@@ -9,6 +9,7 @@ const serviceName = 'bt-pilot-checkout';
 const scope = { name: 'bt-monitoring.synthetic' };
 const str = (key, stringValue) => ({ key, value: { stringValue } });
 const nanos = (millis) => String(BigInt(millis) * 1_000_000n);
+const isLoopback = (url) => ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
 
 function telemetry(failure, varied = false) {
   const end = Date.now();
@@ -69,8 +70,7 @@ function telemetry(failure, varied = false) {
 function getEndpoint(value) {
   if (!value) throw new Error('Set OTEL_EXPORTER_OTLP_ENDPOINT to your approved OTLP/HTTP endpoint.');
   const url = new URL(value);
-  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) {
+  if (url.protocol !== 'https:' && !(isLoopback(url) && url.protocol === 'http:')) {
     throw new Error('Use HTTPS for remote OTLP endpoints.');
   }
   if (url.username || url.password || url.search || url.hash) {
@@ -86,6 +86,7 @@ async function credentials(endpoint) {
     key: process.env.BT_PILOT_OTLP_CLIENT_KEY,
   };
   if (Boolean(files.cert) !== Boolean(files.key)) throw new Error('Set both client certificate and key paths for mTLS.');
+  if (!isLoopback(endpoint) && !files.cert) throw new Error('A client certificate and key are required for the remote pilot gateway.');
   const configured = Object.entries(files).filter(([, path]) => path);
   if (configured.length && endpoint.protocol !== 'https:') throw new Error('Client TLS options require HTTPS.');
   return Object.fromEntries(await Promise.all(configured.map(async ([name, path]) => [name, await readFile(path)])));
@@ -147,7 +148,7 @@ async function emit(endpoint, tls, failure, watch) {
 try {
   const { values } = parseArgs({ options: { failure: { type: 'boolean' }, watch: { type: 'boolean' } } });
   const endpoint = getEndpoint(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
-  if (values.watch && !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) {
+  if (values.watch && !isLoopback(endpoint)) {
     throw new Error('The continuous synthetic stream uses a local collector.');
   }
   const tls = await credentials(endpoint);

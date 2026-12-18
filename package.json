@@ -13,10 +13,25 @@
     "monitoring:emit": "node --env-file-if-exists=.env monitoring/pilot/emit.js",
     "monitoring:live": "node --env-file=.env.signoz-local monitoring/server.js",
     "monitoring:stream": "node --env-file=.env.signoz-local monitoring/pilot/emit.js --watch",
+    "monitoring:pilot:preflight": "node monitoring/pilot/preflight.js",
     "monitoring:p0:init": "node monitoring/p0/init.js",
     "monitoring:p0:model-init": "node monitoring/p0/model-init.js",
-    "monitoring:p0": "node --env-file=.env.signoz-local --env-file=.env.network-pulse monitoring/server.js",
+    "monitoring:p0": "node --env-file=.env.signoz-local --env-file=.env.network-pulse --env-file-if-exists=.env.servicenow.local monitoring/server.js",
+    "monitoring:servicenow:mcp": "node --env-file-if-exists=.env.servicenow.local monitoring/servicenow/stdio.js",
+    "monitoring:servicenow:test": "node --test monitoring/servicenow/connector.test.js",
+    "monitoring:field-assist": "node monitoring/phase1/field-assist.js",
+    "monitoring:phase1": "FIELD_ASSIST_HEALTH_URL=http://127.0.0.1:3000/api/v1/health npm run monitoring:p0",
+    "monitoring:phase1:recovery": "node monitoring/phase1/recovery.js",
+    "monitoring:phase1:recovery-ui": "node monitoring/phase1/recovery-ui.js",
+    "monitoring:phase1:availability": "node monitoring/phase1/availability.js",
+    "monitoring:phase1:visit": "node monitoring/phase1/visit.js",
+    "monitoring:phase1:check": "node monitoring/phase1/check.js",
+    "monitoring:phase1:smoke": "node monitoring/phase1/smoke.js",
     "monitoring:p0:check": "node --env-file=.env.network-pulse --test monitoring/p0/scenario.test.js",
+    "monitoring:p0:fleet-check": "node --env-file=.env.network-pulse --test monitoring/p0/fleet.test.js",
+    "monitoring:p0:router-drill": "node monitoring/p0/router-drill.js",
+    "monitoring:p0:stack-check": "node --env-file=.env.network-pulse --test monitoring/p0/local-stack.test.js",
+    "monitoring:p0:operations-check": "node --test monitoring/p0/operations.test.js",
     "monitoring:p0:network-check": "node --env-file=.env.signoz-local --test monitoring/p0/network.test.js",
     "monitoring:p0:live-check": "node --env-file=.env.network-pulse --test monitoring/p0/live.test.js",
     "monitoring:p0:signoff": "npm run monitoring:p0:check && npm run monitoring:p0:network-check && npm run monitoring:p0:live-check && npm run monitoring:p0:signoff-check",
@@ -28,7 +43,12 @@
     "@langfuse/openai": "^6.2.0",
     "@langfuse/otel": "^6.2.0",
     "@langfuse/tracing": "^6.2.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@opentelemetry/sdk-node": ">=0.202.0 <0.300.0",
-    "openai": "^6.0.0"
+    "openai": "^6.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "yaml": "2.9.1"
   }
 }

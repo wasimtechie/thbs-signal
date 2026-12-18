@@ -16,12 +16,20 @@ services:
   api:
     build: .
     image: network-pulse-p0:local
+    networks:
+      - default
+      - inference
+      - metrics
+      - access
     depends_on:
       database:
         condition: service_healthy
     environment:
       PULSE_DB_PASSWORD: ${PULSE_DB_PASSWORD:?Run npm run monitoring:p0:init}
       PULSE_VIEWER_KEY: ${PULSE_VIEWER_KEY:?Run npm run monitoring:p0:init}
+      PULSE_DEVICE_KEY: ${PULSE_DEVICE_KEY:?Run npm run monitoring:p0:init}
+      PULSE_METRICS_KEY: ${PULSE_METRICS_KEY:?Run npm run monitoring:p0:init}
+      PULSE_LOCAL_STACK: "1"
       PULSE_SESSION_KEY: ${PULSE_SESSION_KEY:?Run npm run monitoring:p0:init}
       PULSE_OPERATOR_PASSWORD: ${PULSE_OPERATOR_PASSWORD:?Run npm run monitoring:p0:init}
       PULSE_APPROVER_PASSWORD: ${PULSE_APPROVER_PASSWORD:?Run npm run monitoring:p0:init}
@@ -34,6 +42,17 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+  standby:
+    image: network-pulse-p0:local
+    pull_policy: never
+    command: ["uvicorn", "fallback:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      PULSE_DB_PASSWORD: ${PULSE_DB_PASSWORD:?Run npm run monitoring:p0:init}
+      PGOPTIONS: "-c default_transaction_read_only=on"
+    ports: ["127.0.0.1:4181:8000"]
+    depends_on:
+      database: {condition: service_healthy}
+    restart: unless-stopped
   worker:
     image: network-pulse-p0:local
     pull_policy: never
@@ -156,10 +175,12 @@ services:
     image: network-pulse-p0:local
     pull_policy: never
     depends_on:
+      stack-init: {condition: service_completed_successfully}
       api:
         condition: service_healthy
     command: ["python", "network_collector.py"]
     environment:
+      PULSE_KAFKA: "1"
       PULSE_COLLECTOR_KEY: ${PULSE_COLLECTOR_KEY:?Run npm run monitoring:p0:init}
       PULSE_SNMP_COMMUNITY: ${PULSE_SNMP_COMMUNITY:?Run npm run monitoring:p0:init}
     volumes:
@@ -167,6 +188,7 @@ services:
     networks:
       - default
       - device-lab
+      - stream
     restart: unless-stopped
   device-simulator:
     image: network-pulse-p0:local
@@ -179,7 +201,148 @@ services:
     networks:
       - device-lab
     restart: unless-stopped
+  kafka:
+    image: apache/kafka:4.1.1@sha256:0bc1bb2478f45b6cea78864df86acdc11e8df2c5172477819a4d12942cbe5d40
+    environment:
+      CLUSTER_ID: Rm9VV0dNaU85VzFCclg4Qw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 3
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_RETENTION_BYTES: 134217728
+      KAFKA_LOG_SEGMENT_BYTES: 16777216
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx320m"
+    networks: [stream]
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/9092"]
+      interval: 6s
+      timeout: 3s
+      retries: 24
+    restart: unless-stopped
+
+  stack-init:
+    image: network-pulse-p0:local
+    pull_policy: never
+    command: ["python", "stack_init.py"]
+    user: "0:0"
+    depends_on:
+      database: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    environment:
+      PULSE_DB_PASSWORD: ${PULSE_DB_PASSWORD:?Run npm run monitoring:p0:init}
+      PULSE_EXPORTER_PASSWORD: ${PULSE_EXPORTER_PASSWORD:?Run npm run monitoring:p0:init}
+      PULSE_METRICS_KEY: ${PULSE_METRICS_KEY:?Run npm run monitoring:p0:init}
+    volumes:
+      - scrape-secret:/scrape
+      - lab-client:/client
+      - lab-host:/host
+    networks: [default, stream]
+
+  stream-consumer: &stream-consumer
+    image: network-pulse-p0:local
+    pull_policy: never
+    command: ["python", "network_stream.py", "signal.polls"]
+    environment:
+      PULSE_COLLECTOR_KEY: ${PULSE_COLLECTOR_KEY:?Run npm run monitoring:p0:init}
+    depends_on:
+      stack-init: {condition: service_completed_successfully}
+      api: {condition: service_healthy}
+    networks: [default, stream]
+    restart: unless-stopped
+
+  event-consumer:
+    <<: *stream-consumer
+    command: ["python", "network_stream.py", "signal.events"]
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.9.0@sha256:4150e46b2e9697ac30e4be8de03ec1704b4bdc7037577b83b8d35a32be298c16
+    command: ["--kafka.server=kafka:9092", "--topic.filter=^signal[.].*", "--group.filter=^signal-.*", "--refresh.metadata=10s"]
+    depends_on:
+      stack-init: {condition: service_completed_successfully}
+    networks: [stream, metrics]
+    restart: unless-stopped
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1@sha256:38606faa38c54787525fb0ff2fd6b41b4cfb75d455c1df294927c5f611699b17
+    environment:
+      DATA_SOURCE_URI: database:5432/pulse?sslmode=disable
+      DATA_SOURCE_USER: signal_exporter
+      DATA_SOURCE_PASS: ${PULSE_EXPORTER_PASSWORD:?Run npm run monitoring:p0:init}
+    depends_on:
+      stack-init: {condition: service_completed_successfully}
+    networks: [default, metrics]
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.1@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a
+    command: ["--collector.disable-defaults", "--collector.cpu", "--collector.meminfo", "--collector.loadavg", "--collector.time", "--collector.filesystem", "--collector.filesystem.fs-types-exclude=^(proc|sysfs|tmpfs|devtmpfs|cgroup.*|nsfs|mqueue|devpts)$"]
+    networks: [metrics]
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=3d", "--storage.tsdb.retention.size=512MB"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - scrape-secret:/scrape:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [metrics, prom-ui]
+    depends_on:
+      stack-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  lab-appliance:
+    image: network-pulse-p0:local
+    pull_policy: never
+    command: ["python", "lab_appliance.py"]
+    environment: &lab-auth
+      PULSE_LAB_AUTH: ${PULSE_LAB_AUTH:?Run npm run monitoring:p0:init}
+      PULSE_LAB_PRIV: ${PULSE_LAB_PRIV:?Run npm run monitoring:p0:init}
+    depends_on:
+      stack-init: {condition: service_completed_successfully}
+    networks: [access]
+    volumes: [lab-host:/lab:ro]
+    restart: unless-stopped
+
+  device-gateway:
+    image: network-pulse-p0:local
+    pull_policy: never
+    command: ["uvicorn", "device_gateway:app", "--host", "0.0.0.0", "--port", "8120", "--no-access-log"]
+    environment:
+      <<: *lab-auth
+      PULSE_DEVICE_KEY: ${PULSE_DEVICE_KEY:?Run npm run monitoring:p0:init}
+    depends_on:
+      lab-appliance: {condition: service_started}
+    networks: [access]
+    volumes:
+      - lab-client:/lab:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
 networks:
+  prom-ui: {}
+  stream:
+    internal: true
+  metrics:
+    internal: true
+  access:
+    internal: true
   inference:
     internal: true
   alert-sandbox:
@@ -190,6 +353,11 @@ networks:
     external: true
     name: bt-signal-network
 volumes:
+  kafka-data:
+  prometheus-data:
+  scrape-secret:
+  lab-client:
+  lab-host:
   sandbox-effects:
   operational-data:
   collector-spool:

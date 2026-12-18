@@ -1,4 +1,10 @@
-# Network Pulse P0
+# Signal and Field Assist
+
+Start with the [internal Phase 1 runbook](monitoring/phase1/README.md) to follow an iOS visit from Needle 3 through the API and PostgreSQL to supervisor review, test the deployment images and review the private AWS templates.
+
+[Local reliability drills and results](monitoring/phase1/RELIABILITY.md) cover failed visits, signed alerts, acknowledgement and supervisor verification.
+
+## Network Pulse P0
 
 The Network Pulse demo connects Signal to 20 simulated devices and a private checkout application. Collector incidents link to live SigNoz evidence, measured triage actions, and approval-controlled sandbox recovery. [Network Pulse local runbook](monitoring/p0/README.md)
 

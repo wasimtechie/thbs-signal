@@ -1,3 +1,4 @@
+import { serviceStrip } from './reliability.js';
 import { createPulseUI, pulsePages } from './p0-ui.js';
 
 const icons = {
@@ -38,10 +39,22 @@ const pages = {
   traces: { title: 'Traces', icon: 'trace', description: 'Inspect individual requests and their correlated logs.' },
   alerts: { title: 'Alerts', icon: 'bell', description: 'Review active alerts or run a local failure drill.' },
   ...pulsePages,
-  setup: { title: 'Pilot setup', icon: 'settings', description: 'Connect a private SigNoz Community Edition pilot.' },
+  setup: { title: 'Pilot setup', icon: 'settings', description: 'Connect a private telemetry deployment.' },
 };
 
 const $ = (selector) => document.querySelector(selector);
+const internal = document.documentElement.hasAttribute('data-internal');
+if (internal) {
+  for (const id of Object.keys(pages)) {
+    if (!['applications', 'agents'].includes(id)) delete pages[id];
+  }
+  $('.footer-link').hidden = true;
+  $('#open-alerts').hidden = true;
+  $('.brand').href = '#applications';
+}
+const hasInbox = Boolean(pulsePages.alerts);
+let reliability;
+let directory = [];
 const content = $('#content');
 const pulse = createPulseUI({ content, escape, icon, showTrace });
 const search = $('#search-dialog');
@@ -70,7 +83,9 @@ function escape(value) {
 }
 
 function formatRate(value) {
-  return Number.isFinite(value) ? integerFormat.format(value) : '—';
+  if (!Number.isFinite(value)) return '—';
+  if (value > 0 && value < 0.001) return '≤0.001';
+  return value > 0 && value < 1 ? value.toFixed(3) : integerFormat.format(value);
 }
 
 function measure(value, unit, decimals) {
@@ -107,9 +122,9 @@ function fillIcons() {
 function renderNav() {
   const link = ([id, page]) => `<a class="nav-link" href="#${id}" ${id === currentPage ? 'aria-current="page"' : ''}>${icon(page.icon)}<span>${page.title}</span>${id === currentPage ? '<i class="nav-marker"></i>' : ''}</a>`;
   const links = (keys) => keys.map((id) => link([id, pages[id]])).join('');
-  $('#navigation').innerHTML = `<p class="nav-label">Workspace</p>${links(['overview', 'services'])}
-    <p class="nav-label section-label">Network Pulse</p>${links(Object.keys(pulsePages))}
-    <p class="nav-label section-label">Telemetry</p>${links(['metrics', 'logs', 'traces', 'alerts'])}`;
+  $('#navigation').innerHTML = internal ? links(Object.keys(pages)) : `<p class="nav-label">Workspace</p>${links(hasInbox ? ['overview','alerts','services'] : ['overview','services'])}
+    <p class="nav-label section-label">Network Pulse</p>${links(Object.keys(pulsePages).filter(key => key !== 'alerts'))}
+    <p class="nav-label section-label">Telemetry</p>${links(hasInbox ? ['metrics','logs','traces'] : ['metrics', 'logs', 'traces', 'alerts'])}`;
   const setup = $('.footer-link');
   if (currentPage === 'setup') setup.setAttribute('aria-current', 'page');
   else setup.removeAttribute('aria-current');
@@ -133,10 +148,10 @@ async function load({ initial = false } = {}) {
     const data = await response.json();
     if (request !== controller) return;
     snapshot = data;
-    live = data.source === 'signoz';
+    live = data.source === 'live';
     range.value = data.range;
     $('#environment-control').hidden = live;
-    $('#source-name').textContent = live ? 'Live from SigNoz' : 'Synthetic telemetry';
+    $('#source-name').textContent = live ? 'Live telemetry' : 'Synthetic telemetry';
     $('#source-detail').textContent = live ? `Updated at ${clockFormat.format(data.end)}` : 'Local pilot workspace';
     render();
   } catch (error) {
@@ -144,7 +159,8 @@ async function load({ initial = false } = {}) {
     snapshot = undefined;
     if (live) $('#source-detail').textContent = 'Connection unavailable';
     chartObserver?.disconnect();
-    content.innerHTML = '<div class="panel state-message"><h2>Telemetry is unavailable</h2><p>Try refreshing the snapshot.</p><button class="primary-button" data-action="retry">Try again</button></div>';
+    content.innerHTML = (hasInbox ? '<div id="overview-health"></div>' : '') + '<div class="panel state-message"><h2>Telemetry is unavailable</h2><p>Try refreshing the snapshot.</p><button class="primary-button" data-action="retry">Try again</button></div>';
+    paintHealth();
   } finally {
     if (request === controller) {
       request = undefined;
@@ -157,9 +173,9 @@ async function load({ initial = false } = {}) {
 
 function metricCards(data) {
   const cards = [
-    { title: 'Request rate', value: formatRate(data.summary.requests), unit: 'req/s', subtitle: live ? 'Latest synthetic batch' : 'Across monitored services', icon: 'activity', metric: 'requests', color: 'lime' },
-    { title: 'Error rate', value: measure(data.summary.errors, '', 2), unit: '%', subtitle: 'Of all requests', icon: 'alert', metric: 'errors', color: 'peach' },
-    { title: 'p95 latency', value: formatRate(data.summary.latency), unit: 'ms', subtitle: '95th percentile', icon: 'gauge', metric: 'latency', color: 'lavender' },
+    { title: 'Request rate', value: formatRate(data.summary.requests), unit: 'req/s', subtitle: data.focus ? `Field Assist · ${data.total} requests` : live ? 'Latest synthetic batch' : 'Across monitored services', icon: 'activity', metric: 'requests', color: 'lime' },
+    { title: 'Error rate', value: measure(data.summary.errors, '', 2), unit: '%', subtitle: data.focus ? 'Field Assist · HTTP 4xx and 5xx' : 'Of all requests', icon: 'alert', metric: 'errors', color: 'peach' },
+    { title: 'p95 latency', value: formatRate(data.summary.latency), unit: 'ms', subtitle: data.focus ? 'Field Assist · excludes health checks' : '95th percentile', icon: 'gauge', metric: 'latency', color: 'lavender' },
     live
       ? { title: 'Recent traces', value: data.traces.length, unit: '', subtitle: 'Latest 100 in the selected range', icon: 'trace', target: 'traces', color: 'mint' }
       : { title: 'Uptime', value: data.summary.uptime, unit: '%', subtitle: 'Synthetic availability', icon: 'shield', target: 'services', color: 'mint' },
@@ -178,9 +194,9 @@ const metricOptions = {
   errors: { title: 'Errors', label: 'Error rate (%)', unit: '%', max: 0.6 },
 };
 
-function chartPanel() {
+function chartPanel(data) {
   return `<section class="panel chart-panel" aria-labelledby="chart-title">
-    <div class="panel-head chart-head"><div><h2 id="chart-title">Traffic overview</h2><p>Service performance over time</p></div>
+    <div class="panel-head chart-head"><div><h2 id="chart-title">Traffic overview</h2><p>${data?.focus ? 'Field Assist API · observed requests' : 'Service performance over time'}</p></div>
       <div class="segments" aria-label="Chart metric">${Object.entries(metricOptions).map(([id, item]) =>
         `<button data-metric="${id}" aria-pressed="${id === metric}">${item.title}</button>`).join('')}</div>
     </div>
@@ -196,7 +212,7 @@ function healthPanel(data) {
   const percentage = count ? healthy / count * 100 : 0;
 
   return `<section class="panel health-panel" aria-labelledby="health-title">
-    <div class="panel-head"><div><h2 id="health-title">Service health</h2><p>${live ? 'Based on the latest test batch' : 'Current status across your services'}</p></div><span class="health-icon">${icon('activity', 18)}</span></div>
+    <div class="panel-head"><div><h2 id="health-title">Service health</h2><p>${data.focus ? 'Live checks and active incidents' : live ? 'Based on the latest test batch' : 'Current status across your services'}</p></div><span class="health-icon">${icon('activity', 18)}</span></div>
     <div class="health-body">
       ${count ? `<div id="health-ring" class="health-ring" data-healthy="${percentage}"><div><strong>${count}</strong><span>Total services</span></div></div>
       <div class="health-legend">
@@ -224,11 +240,11 @@ function overview(data) {
   const count = data.alerts.length;
   return `<section class="hero" aria-labelledby="overview-title">
     <div class="hero-copy"><p class="hero-date">${dateFormat.format(data.end)}</p><h1 id="overview-title">System <em>overview.</em></h1><p class="hero-subtitle">Monitor the health and performance of your services.</p></div>
-    <div class="hero-badges"><span class="synthetic-badge"><i></i> ${live ? 'Live from SigNoz' : 'Synthetic data'}</span>${live ? '<span class="alert-badge">Synthetic pilot traffic</span>' : `<a href="#alerts" class="alert-badge">${icon('bell', 14)} ${count ? `${count} active ${count === 1 ? 'alert' : 'alerts'}` : 'No active alerts'} ${icon('chevron-right', 13)}</a>`}</div>
+    <div class="hero-badges"><span class="synthetic-badge"><i></i> ${live ? 'Live telemetry' : 'Synthetic data'}</span>${data.focus ? '<a href="#applications" class="alert-badge">Field Assist · local test →</a>' : live ? '<span class="alert-badge">Synthetic pilot traffic</span>' : `<a href="#alerts" class="alert-badge">${icon('bell', 14)} ${count ? `${count} active ${count === 1 ? 'alert' : 'alerts'}` : 'No active alerts'} ${icon('chevron-right', 13)}</a>`}</div>
   </section>
-  <div class="pulse-overview-link"><a class="secondary-button" href="#incidents">Open Network Pulse incidents ${icon('arrow-right', 15)}</a></div>
+${hasInbox ? '<div id="overview-health"></div>' : '<div class="pulse-overview-link"><a class="secondary-button" href="#incidents">Open Network Pulse incidents →</a></div>'}
   ${metricCards(data)}
-  <div class="insights-grid">${chartPanel()}${healthPanel(data)}</div>
+  <div class="insights-grid">${chartPanel(data)}${healthPanel(data)}</div>
   ${serviceTable(data.services, true)}`;
 }
 
@@ -253,7 +269,7 @@ function tracesPage(data) {
 }
 
 function alertsPage(data) {
-  if (live) return '<div class="panel state-message"><h2>Pilot alerts</h2><p>Use the SigNoz UI to manage and inspect alert rules. The live Signal workspace shows test metrics, logs, and traces.</p><a class="secondary-button" href="#logs">View live logs</a></div>';
+  if (live) return '<div class="panel state-message"><h2>Pilot alerts</h2><p>Manage alert rules in the telemetry backend. Signal shows test metrics, logs, and traces.</p><a class="secondary-button" href="#logs">View live logs</a></div>';
   const rows = data.alerts.map((alert) => `<button class="alert-row" data-alert="${alert.id}"><span class="metric-icon peach">${icon('alert', 17)}</span><span><strong>${escape(alert.title)}</strong><small>${escape(alert.service)} · ${timeFormat.format(alert.time)}</small></span>${badge(alert.severity)}${icon('chevron-right', 16)}</button>`).join('');
 
   return `<section class="panel alert-panel"><div class="panel-head"><div><h2>Active alerts</h2><p>${data.alerts.length} in the selected environment</p></div><button class="primary-button" data-action="simulate">${icon('zap', 16)} Simulate failure</button></div>
@@ -263,10 +279,10 @@ function alertsPage(data) {
 
 function setupPage() {
   return `<section class="panel setup-panel">
-    <div class="panel-head"><div><h2>Telemetry & deployment</h2><p>${live ? 'This workspace reads synthetic pilot telemetry from SigNoz.' : 'This workspace uses synthetic demo snapshots.'}</p></div><span class="status green"><i></i> ${live ? 'Live' : 'Demo ready'}</span></div>
-    <ol><li><strong>Deploy upstream SigNoz Community Edition</strong><p>Use the pinned Helm chart in a BT-approved Kubernetes environment.</p></li>
+    <div class="panel-head"><div><h2>Telemetry & deployment</h2><p>${live ? 'This workspace reads synthetic pilot telemetry from the local backend.' : 'This workspace uses synthetic demo snapshots.'}</p></div><span class="status green"><i></i> ${live ? 'Live' : 'Demo ready'}</span></div>
+    <ol><li><strong>Deploy the telemetry backend</strong><p>Use the pinned Helm chart in a BT-approved Kubernetes environment.</p></li>
       <li><strong>Send synthetic OpenTelemetry data</strong><p>Run the repository's test emitter against an approved OTLP endpoint.</p><code>npm run monitoring:emit -- --failure</code></li>
-      <li><strong>Verify the drill in SigNoz</strong><p>Check service metrics, alert delivery and trace-to-log correlation.</p></li></ol>
+      <li><strong>Verify the drill</strong><p>Check service metrics, alert delivery and trace-to-log correlation.</p></li></ol>
   </section>`;
 }
 
@@ -276,21 +292,21 @@ function render() {
   if (Object.hasOwn(pulsePages, currentPage)) {
     $('#filters').hidden = true;
     const route = location.hash.split('?')[1];
-    pulse.show(currentPage, new URLSearchParams(route).get('scenario'));
+    pulse.show(currentPage, new URLSearchParams(route));
     return;
   }
   pulse.leave();
   $('#filters').hidden = currentPage === 'setup';
   if (!snapshot) return;
   const data = getData();
-  $('#notification-dot').hidden = data.alerts.length === 0;
-  $('#open-alerts').hidden = live;
+  if (!hasInbox) $('#notification-dot').hidden = data.alerts.length === 0;
+  $('#open-alerts').hidden = live && !hasInbox;
   $('#filters').hidden = currentPage === 'setup';
 
   const views = {
     overview: () => overview(data),
     services: () => serviceTable(data.services),
-    metrics: () => metricCards(data) + chartPanel(),
+    metrics: () => metricCards(data) + chartPanel(data),
     logs: () => logsPage(data),
     traces: () => tracesPage(data),
     alerts: () => alertsPage(data),
@@ -298,6 +314,7 @@ function render() {
   };
   content.innerHTML = (currentPage === 'overview' ? '' : pageHeader(pages[currentPage])) + views[currentPage]();
 
+  paintHealth();
   const ring = $('#health-ring');
   if (ring) ring.style.setProperty('--healthy', `${ring.dataset.healthy}%`);
   if ($('#chart')) drawChart(data);
@@ -311,7 +328,7 @@ function drawChart(data) {
   const points = data.points.filter((point) => Number.isFinite(point[metric]));
   canvas.tabIndex = points.length ? 0 : -1;
   const max = live
-    ? [options.unit === '%' ? 1 : 4, ...points.map((point) => point[metric])].reduce((a, b) => Math.max(a, b)) * 1.15
+    ? [metric === 'requests' && data.focus ? 0.01 : options.unit === '%' ? 1 : 4, ...points.map((point) => point[metric])].reduce((a, b) => Math.max(a, b)) * 1.15
     : options.max;
   let active = -1;
   let width;
@@ -352,7 +369,7 @@ function drawChart(data) {
       context.stroke();
       context.fillStyle = '#747972';
       context.textAlign = 'left';
-      context.fillText(metric === 'errors' ? value.toFixed(2) : (value >= 1000 ? `${value / 1000}k` : Math.round(value)), 1, lineY);
+      context.fillText(max < 1 ? value.toFixed(3) : metric === 'errors' ? value.toFixed(2) : (value >= 1000 ? `${value / 1000}k` : Math.round(value)), 1, lineY);
     }
 
     context.setLineDash([]);
@@ -460,31 +477,82 @@ function facts(items) {
   return `<dl class="fact-list">${items.map(([key, value]) => `<div><dt>${key}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`;
 }
 
+function needleTrace(call) {
+  const details = call?.details;
+  const score = call?.confidence;
+  const confidence = typeof score === 'number'
+    ? new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 }).format(score)
+    : 'Unavailable';
+  const output = details?.output;
+  return `<section class="needle-trace">
+    <h3>Needle 3 call</h3>
+    ${facts([['Confidence', confidence]])}
+    <h4>Input</h4>
+    ${details ? `<pre class="needle-trace-value">${escape(details.input || '(empty input)')}</pre>` : '<p>No input recorded.</p>'}
+    <h4>Extracted output</h4>
+    ${output === null || output === undefined ? '<p>No output recorded.</p>' : output.length
+      ? `<pre class="needle-trace-value">${escape(JSON.stringify(output, null, 2))}</pre>`
+      : '<p>No tool calls proposed.</p>'}
+    ${details?.truncated ? '<p>Some call details exceeded the capture limits.</p>' : ''}
+  </section>`;
+}
+
+function paintHealth() {
+  if (!hasInbox) return;
+  const strip = $('#overview-health');
+  if (strip) strip.innerHTML = serviceStrip(reliability, escape, 'overview');
+  $('#notification-dot').hidden = !reliability?.active && !reliability?.cases.some(c => c.alerts.some(a => a.status === 'failed'));
+}
+
+async function updateHealth() {
+  if (!hasInbox || document.hidden) return;
+  try {
+    const response = await fetch('/api/p0/reliability', { signal: AbortSignal.timeout(4600) });
+    if (!response.ok) throw new Error();
+    reliability = (await response.json()).reliability;
+  } catch { reliability = null; }
+  paintHealth();
+}
+
+function tracePath(id) {
+  const params = new URLSearchParams(location.hash.split('?')[1]);
+  if (id) params.set('trace', id);
+  else params.delete('trace');
+  history.replaceState(null, '', '#' + currentPage + (params.size ? '?' + params : ''));
+}
+
+detail.addEventListener('close', () => {
+  if (new URLSearchParams(location.hash.split('?')[1]).has('trace')) tracePath();
+});
+
 async function showTrace(id, pulseTrace = false) {
+  if (pulseTrace && /^[0-9a-f]{32}$/.test(id)) tracePath(id);
   const data = snapshot ? getData() : null;
   let trace = data?.traces.find((item) => item.id === id);
   let logs = data?.logs.filter((item) => item.traceId === id) ?? [];
   let spans = [];
+  let needleCall;
   if (pulseTrace || (live && !trace)) {
-    openDetail('Trace detail', 'Loading trace…', '<p>Fetching the linked trace from SigNoz.</p>');
+    openDetail('Trace detail', 'Loading trace…', '<p>Fetching the linked trace.</p>');
     try {
       const query = new URLSearchParams({ id, range: pulseTrace ? '7d' : data.range });
       if (pulseTrace) query.set('scope', 'p0');
       const response = await fetch(`/api/trace?${query}`);
-      if (response.status !== 404 && !response.ok) throw new Error('SigNoz is unavailable');
-      ({ trace, logs, spans = [] } = await response.json());
+      if (response.status !== 404 && !response.ok) throw new Error('The telemetry backend is unavailable');
+      ({ trace, logs, spans = [], needleCall } = await response.json());
     } catch {
-      if (detail.open) openDetail('Trace detail', 'Trace unavailable', '<p>Try opening this trace again.</p>');
+      if (detail.open && (!pulseTrace || new URLSearchParams(location.hash.split('?')[1]).get('trace') === id)) openDetail('Trace detail', 'Trace unavailable', '<p>Try opening this trace again.</p>');
       return;
     }
-    if (!detail.open) return;
+    if (!detail.open || (pulseTrace && new URLSearchParams(location.hash.split('?')[1]).get('trace') !== id)) return;
   }
   if (!trace) {
-    openDetail('Trace detail', 'Trace unavailable', '<p>SigNoz did not return the linked span for this time range.</p>');
+    openDetail('Trace detail', 'Trace unavailable', '<p>The linked span is unavailable for this time range.</p>');
     return;
   }
   openDetail('Trace detail', trace.operation, `${badge(trace.status)}
     ${facts([['Service', trace.service], ['Duration', `${trace.duration} ms`], ['Time', clockFormat.format(trace.time)], ['Trace ID', trace.id]])}
+    ${trace.service === 'field-assist-mobile' ? needleTrace(needleCall) : ''}
     ${pulseTrace && spans.length ? `<h3>Linked spans</h3><ol class="pulse-timeline">${spans.map((span) =>
       `<li><strong>${escape(span.service)}</strong><p>${escape(span.operation)} · ${span.duration} ms · ${escape(span.status)}</p></li>`).join('')}</ol>` : ''}
     <h3>Correlated logs</h3>${logs.map((log) => `<div class="detail-log">${badge(log.level)} <p>${escape(log.message)}</p></div>`).join('') || '<p>No correlated logs in this snapshot.</p>'}`);
@@ -534,14 +602,40 @@ function simulate() {
 function searchResults() {
   const query = searchInput.value.trim().toLowerCase();
   const available = [
+    ...(query ? directory : []),
     ...Object.entries(pages).map(([id, page]) => ({ id, title: page.title, icon: page.icon, type: 'page' })),
     ...(snapshot?.services ?? []).map((service) => ({ id: service.name, title: service.name, icon: service.icon, type: 'service' })),
   ];
   $('#search-results').innerHTML = available.filter((item) => item.title.toLowerCase().includes(query)).map((item) =>
-    `<button class="search-result" data-${item.type}="${item.id}">${icon(item.icon, 17)}<span>${escape(item.title)}</span>${icon('arrow-right', 15)}</button>`).join('') || '<p class="empty-search">No matching pages or services.</p>';
+    `<button class="search-result" data-${item.type}="${escape(item.id)}">${icon(item.icon, 17)}<span>${escape(item.title)}</span>${icon('arrow-right', 15)}</button>`).join('') || '<p class="empty-search">No matching results.</p>';
+}
+
+async function indexOperations() {
+  if (!hasInbox) return;
+  const fetchRows = async path => {
+    try {
+      const res = await fetch('/api/p0/' + path, { signal: AbortSignal.timeout(4000) });
+      return res.ok ? await res.json() : {};
+    } catch { return {}; }
+  };
+  const [network, app] = await Promise.all([fetchRows('network'), fetchRows('field-assist')]);
+  const item = (id, title, icon) => ({ id, title, icon, type: 'page' });
+  directory = [
+    item('applications','Field Assist','activity'),
+    ...(network.devices || []).map(d => item('operations?tab=performance&device=' + encodeURIComponent(d.name), d.name, 'layers')),
+    ...(reliability?.cases || []).map(c => item('alerts?case=' + c.id, 'Incident ' + c.id + ' · ' + c.reason, 'bell')),
+    ...Object.keys(app.journeys || {}).map(id => item('applications?journey=' + id, 'Visit ' + id, 'activity')),
+    ...[...new Set([...(app.events || []), ...(app.requests || [])].map(e => e.trace_id))]
+      .map(id => item('applications?trace=' + id, 'Trace ' + id, 'trace')),
+  ];
+  if (search.open) searchResults();
 }
 
 function openSearch() {
+  if (hasInbox) {
+    searchInput.placeholder = 'Search devices, visits, traces and incidents';
+    indexOperations();
+  }
   if (detail.open) detail.close();
   searchInput.value = '';
   searchResults();
@@ -557,9 +651,13 @@ function closeNavigation() {
 function navigate() {
   const destination = location.hash.slice(1).split('?')[0];
   if (destination === 'main') return;
-  currentPage = Object.hasOwn(pages, destination) ? destination : 'overview';
+  currentPage = Object.hasOwn(pages, destination) ? destination : internal ? 'applications' : 'overview';
   closeNavigation();
+  if (search.open) search.close();
+  const trace = new URLSearchParams(location.hash.split('?')[1]).get('trace');
+  if (detail.open && !trace) detail.close();
   if (Object.hasOwn(pulsePages, currentPage)) request?.abort();
+  if ((hasInbox || internal) && /^[0-9a-f]{32}$/.test(trace)) showTrace(trace, true);
   render();
   if (!snapshot && !Object.hasOwn(pulsePages, currentPage)) load({ initial: true });
   if (snapshot || Object.hasOwn(pulsePages, currentPage)) {
@@ -584,7 +682,7 @@ document.addEventListener('click', (event) => {
     location.hash = page;
   }
   if (snapshot && service) showService(service);
-  if (snapshot && trace) showTrace(trace);
+  if (snapshot && trace) showTrace(trace, hasInbox && live);
   if (snapshot && alert) showAlert(alert);
   if (action === 'simulate' && snapshot) simulate();
   if (action === 'retry') load();
@@ -604,6 +702,11 @@ document.addEventListener('click', (event) => {
 
 searchInput.addEventListener('input', searchResults);
 searchInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    search.close();
+    return;
+  }
   if (event.key === 'Enter') {
     event.preventDefault();
     $('.search-result')?.click();
@@ -634,6 +737,10 @@ content.addEventListener('change', (event) => {
 window.addEventListener('hashchange', navigate);
 
 fillIcons();
+if (hasInbox) {
+  updateHealth();
+  setInterval(updateHealth, 5000);
+}
 navigate();
 setInterval(() => {
   if (live && !Object.hasOwn(pulsePages, currentPage) && !document.hidden && !request && !detail.open && !search.open &&

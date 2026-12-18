@@ -84,7 +84,7 @@ def application_health(db):
                     "criticality": "High", "business_service": "Checkout"},
         "deployments": [
             {"id": stable("checkout-local"), "environment": "Local", "status": "Instrumented",
-             "runtime": "Python / FastAPI", "hosting": "Private Docker networks", "telemetry": "Local SigNoz"},
+             "runtime": "Python / FastAPI", "hosting": "Private Docker networks", "telemetry": "Connected locally"},
             {"id": stable("checkout-pilot"), "environment": "Pilot", "status": "Planned",
              "runtime": None, "hosting": None, "telemetry": None},
         ],

@@ -1,20 +1,48 @@
 # BT monitoring pilot runbook
 
-[Signal](../../README.md#bt-monitoring-pilot) supports a synthetic preview and a live connection to a [local SigNoz instance](../local/README.md). For the BT environment, upstream SigNoz Community Edition ingests, stores, queries, and alerts on OpenTelemetry data. Use SigNoz’s native UI for the pilot alert drill.
+[Signal](../../README.md#bt-monitoring-pilot) supports a synthetic preview and a live connection to a [local SigNoz instance](../local/README.md). The starting point for the pilot is P0 commit `defc4c1` and its [28 passing sign-off checks](../p0/SIGNOFF.md). The first BT milestone is a dedicated non-production SigNoz installation with synthetic telemetry and a test notification. The next milestone is the controlled P1 integration of approved devices, applications, identity, and ServiceNow. BT must approve the identity and audit design before any shared pilot access. Signal access in BT also needs its own approved identity integration and private route.
+
+## Access and approvals from BT
+
+| BT owner | Access or decision needed | When |
+| --- | --- | --- |
+| Pilot sponsor and change owner | Name the BT technical, security, data, and operations owners. Confirm the non-production scope, deployment window, success criteria, and who accepts the evidence. | Before deployment |
+| Platform engineering | Confirm the hosting environment, Kubernetes version, dedicated namespace, storage class and quota, registry mirror, backup location, and approved change process. Provide time-limited access through BT’s access channel. Have a BT platform administrator own the installation or approval of CRDs and cluster-level RBAC. | Before deployment |
+| Network and PKI | Provide the approved access path and private DNS/routes for the UI and OTLP gateway. Approve firewall source and destination rules, issue the synthetic emitter’s mTLS client identity, and share CA and secret references through the approved channel. | Before synthetic ingestion |
+| Architecture, security and licensing | Review the upstream SigNoz edition, Helm chart dependencies, proposed images and digests for the target platform, and license inventory. Confirm the required controls for telemetry and the applicable supplier AI review before enabling the model-backed workflow with BT data. | Before enabling the corresponding component |
+| Identity and audit | Confirm the IdP, protocol, groups, test users, audit events and retention requirements. Approve the viewer, operator, approver and admin mappings and a dedicated read-only Signal query service account. Confirm whether the approved design requires native SigNoz SAML/OIDC or application audit logs. | Before shared access |
+| Network estate owner | Supply a fixed allowlist of devices and management addresses, vendor/OS and MIB coverage, polling limits, collector source addresses, and sample trap/syslog formats. Provision scoped read-only SNMPv3 credentials and separately approve any diagnostics. | Before real collection |
+| Application and data owners | Nominate an agreed on-premises application and a cloud workload. Approve how they are instrumented, the permitted fields and attribute allowlist, redaction, traffic and volume caps, residency, retention, backup and supplier access. | Before real telemetry |
+| ITSM and operations | Provide the ServiceNow sandbox URL, scoped integration identity, incident/change mappings, idempotency field and permitted records. Approve a test alert destination and recipients, test window, parallel-run plan and recovery/notification targets. | Before ticket or notification tests |
+
+BT can return non-secret answers, named owners and approval references in this checklist. Provision keys, passwords, client certificates and OAuth credentials through BT’s approved secret manager. The first handoff can use synthetic data, test recipients, and read-only access to the approved scope. Any write against a real device or application requires a separate approved runbook and change. BT publishes supplier and AI policy guidance. [BT supplier policies](https://www.bt.com/about/selling-to-bt/our-policies)
+
+SigNoz documents native SAML/OIDC and application audit logs for licensed self-hosted Enterprise. If BT requires either, confirm the edition and licensing decision or a BT-approved alternative before deploying a shared instance. [SSO availability](https://signoz.io/docs/manage/administrator-guide/sso/overview/) · [Audit log availability](https://signoz.io/docs/audit-logs/overview/)
+
+## Offline deployment evidence
+
+The preflight verifies the upstream chart archive against its pinned SHA-256, renders with a blank Kubernetes configuration, and lists images, services, storage, cluster-level resources and secret references. It rejects unexpected external services or host network exposure in the base overlay. It prints secret names and keys without printing their values. Use the report during BT’s platform review. [Official Helm release](https://github.com/SigNoz/charts/releases/tag/signoz-1.0.1)
+
+```sh
+helm pull signoz --repo https://charts.signoz.io --version 1.0.1
+npm run monitoring:pilot:preflight -- --chart ./signoz-1.0.1.tgz
+# Repeat with --kube-version and --namespace after BT confirms the target.
+```
+
+The offline render on 11 December 2026 produced 53 resources and eight tagged images. Four rendered Services used ClusterIP. The chart rendered four Altinity CRDs and two ClusterRoles with bindings, including the collector role and the CRD installation hook. It also rendered an operator Secret. BT’s platform team should review these resources and decide who performs the cluster-level steps. The environment overlay still needs its approved storage class, namespace, private gateway, network policies and certificate settings. [Rendered inventory](preflight-inventory.json)
+
+The chart’s hook jobs use `kubectl` v1.36.3. Check it against the target API server versions during platform review. Kubernetes supports `kubectl` within one minor version of the API server. [Kubernetes version skew policy](https://kubernetes.io/releases/version-skew-policy/#kubectl)
 
 ## Deploy to the approved Kubernetes environment
 
-1. Confirm the dedicated cluster or namespace, storage class, private UI route, and OTLP gateway. Provision `bt-pilot-postgres` and `bt-pilot-clickhouse` in the release namespace via the approved secret manager, each with a unique `password` key. Use a URL-safe random value for ClickHouse credentials. The values file uses internal services and disables upstream usage reporting. Add site-specific storage, network policies, and certificate settings through the approved environment configuration.
-2. Render the pinned upstream chart and confirm the image inventory, service exposure, storage classes, and available capacity. Install only against the approved context once the review is complete.
+1. Have BT provision the dedicated namespace and review the image inventory, cluster-scoped resources, storage, private UI route and OTLP gateway. Provision `bt-pilot-postgres` and `bt-pilot-clickhouse` in the release namespace via the approved secret manager, each with a unique `password` key. Use a URL-safe random value for ClickHouse credentials.
+2. After review, use the verified chart archive and the approved site values. The site overlay supplies BT’s storage, routing and other site controls. Review the combined rendering before applying. Use the explicitly approved context and namespace.
 
 ```sh
-helm repo add signoz https://charts.signoz.io
-helm repo update signoz
-helm template signoz signoz/signoz --version 1.0.1 --namespace bt-monitoring \
-  -f monitoring/pilot/signoz-values.yaml
-helm upgrade --install signoz signoz/signoz --version 1.0.1 \
-  --namespace bt-monitoring --create-namespace --wait --timeout 15m \
-  -f monitoring/pilot/signoz-values.yaml
+helm upgrade --install signoz "${BT_PILOT_CHART:?Set the verified local chart archive}" \
+  --kube-context "${BT_PILOT_KUBE_CONTEXT:?Set the approved BT context}" \
+  --namespace "${BT_PILOT_NAMESPACE:?Set the BT-provisioned namespace}" --wait --timeout 15m \
+  -f monitoring/pilot/signoz-values.yaml -f "${BT_PILOT_SITE_VALUES:?Set the approved site overlay}"
 ```
 
 3. Keep the UI on a private route. For ingestion, use a private gateway that validates client certificates and forwards OTLP to the collector. Restrict collector ingress to that gateway and enforce the approved egress destinations. For incoming telemetry, apply a resource and signal attribute allowlist and remove sensitive values, including log bodies that can contain customer text, before forwarding to storage. The supplied emitter generates fixed strings, test route names, status codes, durations, and random identifiers without reading application data.
@@ -49,4 +77,4 @@ The first command sends a healthy batch. The second sends 20 synthetic request t
 
 The overlay pins the SigNoz server, SigNoz OpenTelemetry Collector, ClickHouse, ClickHouse Keeper, and PostgreSQL images. The pinned upstream chart supplies additional images and chart dependencies, including the ClickHouse operator. Record the complete rendered inventory and approved image digests before deployment. Include upstream license notices and third-party dependencies in the proposal and deployment inventory. [SigNoz license at v0.153.0](https://github.com/SigNoz/signoz/blob/v0.153.0/LICENSE) · [Official Helm release](https://github.com/SigNoz/charts/releases/tag/signoz-1.0.1)
 
-Confirm identity, application audit, backup location, retention, and supplier access policies with BT. Assess the separately licensed Enterprise features if native SSO or application audit logs are required. [SigNoz SSO](https://signoz.io/docs/manage/administrator-guide/sso/overview/) · [SigNoz audit logs](https://signoz.io/docs/audit-logs/overview/)
+For P1 acceptance, verify approved source coverage, measure alert latency and recoverability, reconcile a ServiceNow outage without duplicate tickets, and test access controls and telemetry redaction. Use the [P0 sign-off record](../p0/SIGNOFF.md) as the baseline for the local scenarios and record BT-specific evidence separately.

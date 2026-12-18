@@ -1,9 +1,14 @@
 import { randomBytes } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 
 const config = new URL('../../.env.network-pulse', import.meta.url);
 const defaults = {
+  PULSE_METRICS_KEY: () => randomBytes(32).toString('hex'),
+  PULSE_EXPORTER_PASSWORD: () => randomBytes(32).toString('hex'),
+  PULSE_DEVICE_KEY: () => randomBytes(32).toString('hex'),
+  PULSE_LAB_AUTH: () => randomBytes(24).toString('hex'),
+  PULSE_LAB_PRIV: () => randomBytes(24).toString('hex'),
   PULSE_API_URL: () => 'http://127.0.0.1:4180',
   PULSE_DB_PASSWORD: () => randomBytes(32).toString('hex'),
   PULSE_VIEWER_KEY: () => randomBytes(32).toString('hex'),
@@ -17,6 +22,7 @@ const defaults = {
   PULSE_SNMP_COMMUNITY: () => randomBytes(20).toString('hex'),
 };
 
+await mkdir(new URL('../../.pulse-hardware/', import.meta.url), { mode: 0o700, recursive: true });
 let current;
 try {
   current = await readFile(config, 'utf8');

@@ -1,0 +1,17 @@
+# Optional. Adds outbound routing only to the isolated, inventory-bound gateway.
+services:
+  device-gateway:
+    environment:
+      PULSE_PHYSICAL_ENABLED: "1"
+    volumes:
+      - type: bind
+        source: ../../.pulse-hardware
+        target: /inventory
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - access
+      - hardware
+networks:
+  hardware: {}

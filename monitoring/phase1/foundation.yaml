@@ -1,0 +1,99 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private PostgreSQL and image repositories for the internal Field Assist pilot
+Parameters:
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet::Id
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet::Id
+  PostgresVersion:
+    Type: String
+    Description: Select a currently offered PostgreSQL 17 minor version in Stockholm
+    AllowedPattern: '17[.][0-9]+'
+  MigrationSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Existing approved database administration and migration runner
+Resources:
+  TaskGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Pilot task, inbound rules managed by the service stack
+      VpcId: !Ref Vpc
+  DatabaseGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: PostgreSQL from pilot and migration runner only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref TaskGroup
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref MigrationSecurityGroup
+  Subnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private pilot database subnets in two AZs
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: !Ref PostgresVersion
+      CACertificateIdentifier: rds-ca-ecc384-g1
+      DBInstanceClass: db.t4g.medium
+      AllocatedStorage: '30'
+      StorageType: gp3
+      PubliclyAccessible: false
+      StorageEncrypted: true
+      MultiAZ: false
+      AutoMinorVersionUpgrade: true
+      BackupRetentionPeriod: 7
+      CopyTagsToSnapshot: true
+      MasterUsername: pilotadmin
+      ManageMasterUserPassword: true
+      DBSubnetGroupName: !Ref Subnets
+      VPCSecurityGroups: [!Ref DatabaseGroup]
+  SignalWeb:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+  SignalApi:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+  FieldAssist:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+      EncryptionConfiguration: {EncryptionType: AES256}
+Outputs:
+  TaskGroup:
+    Value: !Ref TaskGroup
+  PostgresHost:
+    Value: !GetAtt Database.Endpoint.Address
+  AdminSecretArn:
+    Value: !GetAtt Database.MasterUserSecret.SecretArn
+  WebRepository:
+    Value: !GetAtt SignalWeb.RepositoryUri
+  ApiRepository:
+    Value: !GetAtt SignalApi.RepositoryUri
+  FieldRepository:
+    Value: !GetAtt FieldAssist.RepositoryUri

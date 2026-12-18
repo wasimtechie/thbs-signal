@@ -1,6 +1,6 @@
 const routes = new Map([
-  ['GET', /^\/api\/p0\/(?:workspace|network|applications)$/],
-  ['POST', /^\/api\/p0\/(?:session|scenarios|maintenance|applications\/objective|agents(?:\/(?:[a-f0-9-]{36}\/)?versions(?:\/[0-9]{1,4}\.[0-9]{1,4}\/transition)?)?|incidents\/[a-f0-9-]{36}\/(?:acknowledge|investigate|resolve|triage)|remediations|remediations\/[a-f0-9-]{36}\/(?:approve|execute|cancel|escalate))$/i],
+  ['GET', /^\/api\/p0\/(?:reliability|workspace|network|history|operations|device-access|platform|applications|agent-monitor|knowledge|field-assist(?:\/needle(?:\/[a-f0-9]{32})?)?)$/],
+  ['POST', /^\/api\/p0\/(?:(?:reliability|field-assist)\/cases\/[a-f0-9-]{36}\/acknowledge|session|copilot|monitoring|device-access|scenarios|maintenance|applications\/objective|knowledge(?:\/[a-f0-9-]{36}\/availability|\/needle(?:\/[a-f0-9-]{36}\/train)?)?|agents(?:\/(?:[a-f0-9-]{36}\/)?versions(?:\/[0-9]{1,4}\.[0-9]{1,4}\/transition)?)?|incidents\/[a-f0-9-]{36}\/(?:acknowledge|investigate|resolve|triage)|remediations|remediations\/[a-f0-9-]{36}\/(?:approve|execute|cancel|escalate))$/i],
 ]);
 
 export function createPulseProxy(baseUrl, viewerKey) {
@@ -25,22 +25,27 @@ export function createPulseProxy(baseUrl, viewerKey) {
       if (request.headers['content-type'] !== 'application/json') {
         return { status: 415, data: { detail: 'The operations API accepts JSON only.' } };
       }
-      body = '';
+      const datasetUpload = ['/api/p0/knowledge', '/api/p0/knowledge/needle'].includes(url.pathname.toLowerCase());
+      const limit = datasetUpload ? 6 * 256 * 1024 + 4096 : 4096;
+      const chunks = [];
+      let size = 0;
       for await (const chunk of request) {
-        body += chunk;
-        if (Buffer.byteLength(body) > 4096) {
+        size += chunk.length;
+        if (size > limit) {
           return { status: 413, data: { detail: 'The request is too large.' } };
         }
+        chunks.push(chunk);
       }
+      body = Buffer.concat(chunks, size);
       headers['Content-Type'] = 'application/json';
     }
     if (request.headers.authorization) headers.Authorization = request.headers.authorization;
-    else if (request.method === 'GET') headers.Authorization = `Bearer ${viewerKey}`;
+    else if (request.method === 'GET' || url.pathname === '/api/p0/copilot') headers.Authorization = `Bearer ${viewerKey}`;
 
     const endpoint = new URL(url.pathname.replace('/api/p0', '/api/v1/p0') + url.search, base);
     try {
       const response = await fetch(endpoint, {
-        method: request.method, headers, body, redirect: 'error', signal: AbortSignal.timeout(8000),
+        method: request.method, headers, body, redirect: 'error', signal: AbortSignal.timeout(url.pathname === '/api/p0/copilot' ? 25000 : 12000),
       });
       return { status: response.status, data: await response.json() };
     } catch {

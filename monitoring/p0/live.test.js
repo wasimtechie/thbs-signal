@@ -153,13 +153,18 @@ test('live network, model triage, alerts, and recovery acceptance', { timeout: 3
       if (response.status === 502) return false;
       assert.ok([200, 404].includes(response.status));
       const detail = await response.json();
-      return detail.spans?.length === 8 && detail.logs.length && detail;
+      const requiredOperations = ['POST /checkout edge', 'POST /checkout', 'SELECT checkout order',
+        'Circuit triage assistant', 'Network evidence reviewer', 'inspect-checkout-evidence', 'knowledge.lookup'];
+      const spans = detail.spans ?? [];
+      return requiredOperations.every((name) => spans.some((span) => span.operation === name))
+        && calls.every((call) => spans.some((span) => span.spanId === call.span_id)) && detail.logs.length && detail;
     }, 'Live SigNoz did not return the linked checkout and triage spans.');
     const find = (name) => evidence.spans.find((span) => span.operation === name);
     assert.equal(find('POST /checkout').parentSpanId, find('POST /checkout edge').spanId);
     assert.equal(find('SELECT checkout order').parentSpanId, find('POST /checkout').spanId);
     assert.equal(find('Network evidence reviewer').parentSpanId, find('Circuit triage assistant').spanId);
     assert.equal(find('inspect-checkout-evidence').parentSpanId, find('Network evidence reviewer').spanId);
+    assert.equal(find('knowledge.lookup').parentSpanId, find('Network evidence reviewer').spanId);
     for (const call of calls) {
       const run = ready.agent_runs.find((entry) => entry.id === call.run_id);
       assert.equal(evidence.spans.find((entry) => entry.spanId === call.span_id).parentSpanId, run.span_id);

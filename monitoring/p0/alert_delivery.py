@@ -1,4 +1,4 @@
-"""Send minimal checkout notifications from the durable alert outbox."""
+"""Send minimal checkout and local incident notifications from the durable alert outbox."""
 
 import hashlib
 import hmac
@@ -88,7 +88,7 @@ def delivery_telemetry(db, event, attempt, state, http_status):
         fields.append(attribute("http.response.status_code", http_status))
     record = {"timeUnixNano": str(time.time_ns()), "severityNumber": 9 if state == "delivered" else 13,
               "severityText": "INFO" if state == "delivered" else "WARN",
-              "body": {"stringValue": "Checkout webhook delivery " + state}, "attributes": fields}
+              "body": {"stringValue": ("Incident" if event.get("case_id") else "Checkout") + " webhook delivery " + state}, "attributes": fields}
     logs = {"resourceLogs": [{"resource": resource("pulse-alert-dispatcher"),
                              "scopeLogs": [{"scope": SCOPE, "logRecords": [record]}]}]}
     db.execute("INSERT INTO network_telemetry_outbox (tenant_id,id,payloads) VALUES (%s,%s,%s)",
@@ -98,14 +98,17 @@ def delivery_telemetry(db, event, attempt, state, http_status):
 def dispatch_once():
     with connect() as db:
         event = db.execute(
-            """SELECT * FROM alert_deliveries WHERE tenant_id=%s AND status IN ('queued','retrying')
-               AND next_attempt<=now() ORDER BY next_attempt LIMIT 1 FOR UPDATE SKIP LOCKED""", (TENANT,),
+            """SELECT * FROM alert_deliveries a WHERE tenant_id=%s AND status IN ('queued','retrying')
+               AND next_attempt<=now() AND (event_type<>'case.recovered' OR NOT EXISTS (
+                 SELECT FROM alert_deliveries b WHERE b.tenant_id=a.tenant_id AND b.case_id=a.case_id
+                 AND b.event_type='case.opened' AND b.status IN ('queued','retrying')))
+               ORDER BY next_attempt LIMIT 1 FOR UPDATE SKIP LOCKED""", (TENANT,),
         ).fetchone()
         if not event:
             return False
         attempt, http_status = event["attempts"] + 1, None
         try:
-            url, _ = destination()
+            url = SANDBOX_URL if event.get("case_id") else destination()[0]
         except ValueError:
             url = ""
         if not url or not hmac.compare_digest(route_hash(url), event["route_hash"]):
@@ -132,8 +135,18 @@ def dispatch_once():
 
 
 if __name__ == "__main__":
+    from datetime import datetime, timezone
+    from reliability import sweep
     logging.basicConfig(level=logging.INFO)
+    next_sweep = 0
     while True:
+        if time.monotonic() >= next_sweep:
+            next_sweep = time.monotonic() + 5
+            try:
+                with connect() as db:
+                    sweep(db, datetime.now(timezone.utc))
+            except Exception:
+                logging.getLogger("p0-alerts").exception("Health monitor unavailable.")
         try:
             dispatch_once()
         except Exception:

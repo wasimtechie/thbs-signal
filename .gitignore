@@ -3,5 +3,8 @@
 !.env.example
 node_modules/
 .pulse-models/
+.pulse-needle/
+.pulse-hardware/
+.signal-servicenow/
 monitoring/local/pours/
 monitoring/local/casting.yaml.lock

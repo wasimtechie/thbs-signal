@@ -3,7 +3,13 @@ import { windows } from './demo-data.js';
 const service = 'bt-pilot-checkout';
 const serviceFilter = `service.name = '${service}'`;
 const auxiliaryService = 'bt-p0-catalogue';
-const pulseServices = [service, 'bt-p0-edge', 'bt-p0-database', 'bt-p0-triage', auxiliaryService];
+const needleService = 'field-assist-needle';
+const fieldAssistService = 'field-assist-mobile';
+const apiService = 'field-assist-api';
+const fieldServices = [fieldAssistService, apiService, 'field-assist-postgres', 'field-assist-client'];
+const fieldOnly = process.env.PULSE_INTERNAL_PILOT === '1';
+const pulseServices = fieldOnly ? fieldServices :
+  [service, 'bt-p0-edge', 'bt-p0-database', 'bt-p0-triage', auxiliaryService, needleService, ...fieldServices];
 const pulseServiceFilter = `service.name IN (${pulseServices.map((name) => `'${name}'`).join(', ')})`;
 const metricNames = {
   requests: 'bt.pilot.request_rate',
@@ -96,7 +102,9 @@ export function createSigNozClient(baseUrl, apiKey) {
     const names = signal === 'traces'
       ? ['trace_id', 'span_id', 'parent_span_id', 'name', 'duration_nano', 'has_error']
       : ['trace_id', 'body', 'severity_text'];
-    const filter = pulseTrace ? pulseServiceFilter : serviceFilter;
+    const filter = pulseTrace === 'overview'
+      ? `service.name IN ('${service}', '${apiService}', '${fieldAssistService}')`
+      : pulseTrace ? pulseServiceFilter : serviceFilter;
     const selectFields = names.map((name) => ({ name, fieldContext }));
     if (pulseTrace) selectFields.push({ name: 'service.name', fieldContext: 'resource' });
     const [result] = await query(time, 'raw', [{
@@ -114,7 +122,7 @@ export function createSigNozClient(baseUrl, apiKey) {
   }
 
   return {
-    async snapshot(range) {
+    async snapshot(range, includeField = false) {
       const time = queryTime(range);
       const step = stepSeconds[range];
       const metrics = Object.entries(metricNames).map(([name, metricName]) => ({
@@ -124,25 +132,27 @@ export function createSigNozClient(baseUrl, apiKey) {
       }));
       const [results, traces, logs] = await Promise.all([
         query(time, 'time_series', metrics),
-        raw(time, 'traces'),
-        raw(time, 'logs'),
+        raw(time, 'traces', null, includeField ? 'overview' : false),
+        raw(time, 'logs', null, includeField ? 'overview' : false),
       ]);
       const { points, summary } = pointsFrom(results);
-      const services = points.length || traces.length || logs.length ? [{
+      const services = points.length || traces.some(t => t.service === service) || logs.some(l => l.service === service) ? [{
         name: service, type: 'Synthetic checkout', icon: 'box',
         requests: summary.requests, error: summary.errors, latency: summary.latency,
         status: summary.errors === null ? 'Unknown' : summary.errors > 5 ? 'Degraded' : 'Healthy',
       }] : [];
-      return { source: 'signoz', environment: 'pilot', range, ...time, step, summary, points, traces, logs, services, alerts: [] };
+      return { source: 'live', environment: 'pilot', range, ...time, step, summary, points, traces, logs, services, alerts: [] };
     },
     async trace(range, id, includePulseServices = false) {
       if (!traceIdPattern.test(id)) throw new Error('Invalid trace ID.');
+      if (fieldOnly) includePulseServices = true;
       const time = queryTime(range);
       const [spans, logs] = await Promise.all([
         raw(time, 'traces', id, includePulseServices),
         raw(time, 'logs', id, includePulseServices),
       ]);
-      const trace = spans.find((span) => span.service === service || span.service === auxiliaryService) ?? null;
+      const trace = spans.find((span) => span.service === service || span.service === auxiliaryService
+        || ([needleService, fieldAssistService, apiService].includes(span.service) && !span.parentSpanId)) ?? null;
       spans.sort((a, b) => a.time - b.time);
       return { trace, logs, spans };
     },

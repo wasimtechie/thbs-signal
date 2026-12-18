@@ -1,5 +1,6 @@
 *
 !*.py
 !requirements.txt
+!requirements-local.txt
 !migrations
 !migrations/*.sql

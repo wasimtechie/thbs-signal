@@ -1,0 +1,130 @@
+{
+  "chartVersion": "1.0.1",
+  "chartDigest": "caaf58a55b3ce56e93ce5558d9ec2d8b111b643325f3cf8b7de35575ba7af699",
+  "namespace": "bt-monitoring",
+  "kubernetesVersion": null,
+  "resourceCount": 53,
+  "images": [
+    "altinity/clickhouse-operator:0.27.4",
+    "altinity/metrics-exporter:0.27.4",
+    "clickhouse/clickhouse-keeper:25.12.5",
+    "clickhouse/clickhouse-server:25.12.5",
+    "docker.io/signoz/signoz-otel-collector:v0.166.0",
+    "docker.io/signoz/signoz:v0.153.0",
+    "postgres:15.20",
+    "registry.k8s.io/kubectl:v1.36.3"
+  ],
+  "services": [
+    {
+      "name": "signoz-clickhouse-operator-metrics",
+      "type": "ClusterIP",
+      "ports": [
+        8888,
+        9999
+      ]
+    },
+    {
+      "name": "signoz-otel-collector",
+      "type": "ClusterIP",
+      "ports": [
+        14250,
+        14268,
+        8081,
+        8082,
+        8888,
+        4317,
+        4318
+      ]
+    },
+    {
+      "name": "signoz-postgresql",
+      "type": "ClusterIP",
+      "ports": [
+        5432
+      ]
+    },
+    {
+      "name": "signoz",
+      "type": "ClusterIP",
+      "ports": [
+        8080,
+        8085,
+        4320
+      ]
+    }
+  ],
+  "operatorServiceTemplates": [
+    {
+      "resource": "ClickHouseInstallation/signoz-clickhouse",
+      "template": "service-template",
+      "type": "ClusterIP"
+    }
+  ],
+  "storage": [
+    {
+      "resource": "StatefulSet/signoz-postgresql",
+      "claim": "pgdata",
+      "size": "10Gi",
+      "storageClass": null
+    },
+    {
+      "resource": "ClickHouseInstallation/signoz-clickhouse",
+      "claim": "data-volumeclaim-template",
+      "size": "20Gi",
+      "storageClass": null
+    },
+    {
+      "resource": "ClickHouseKeeperInstallation/signoz-keeper",
+      "claim": "default",
+      "size": "10Gi",
+      "storageClass": null
+    }
+  ],
+  "clusterResources": [
+    {
+      "kind": "CustomResourceDefinition",
+      "name": "clickhouseinstallations.clickhouse.altinity.com"
+    },
+    {
+      "kind": "CustomResourceDefinition",
+      "name": "clickhouseinstallationtemplates.clickhouse.altinity.com"
+    },
+    {
+      "kind": "CustomResourceDefinition",
+      "name": "clickhousekeeperinstallations.clickhouse-keeper.altinity.com"
+    },
+    {
+      "kind": "CustomResourceDefinition",
+      "name": "clickhouseoperatorconfigurations.clickhouse.altinity.com"
+    },
+    {
+      "kind": "ClusterRole",
+      "name": "signoz-otel-collector-bt-monitoring"
+    },
+    {
+      "kind": "ClusterRoleBinding",
+      "name": "signoz-otel-collector-bt-monitoring"
+    },
+    {
+      "kind": "ClusterRole",
+      "name": "signoz-clickhouse-operator-crd-install"
+    },
+    {
+      "kind": "ClusterRoleBinding",
+      "name": "signoz-clickhouse-operator-crd-install"
+    }
+  ],
+  "existingSecretReferences": [
+    "bt-pilot-clickhouse:password",
+    "bt-pilot-postgres:password"
+  ],
+  "renderedSecrets": [
+    {
+      "name": "signoz-clickhouse-operator",
+      "keys": [
+        "password",
+        "username"
+      ]
+    }
+  ]
+}

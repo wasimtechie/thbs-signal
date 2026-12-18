@@ -6,18 +6,20 @@ import os
 import re
 import socket
 import sqlite3
+import struct
 from datetime import datetime
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid4, uuid5
 
 from network_lab import (
-    DEVICES, EVENT_ID_OID, EVENT_TIME_OID, HEARTBEAT_INTERVAL, IF_INDEX, IF_OPER, LINK_DOWN, LINK_UP,
+    DEVICES, NOTICES, EVENT_ID_OID, EVENT_TIME_OID, HEARTBEAT_INTERVAL, IF_INDEX, IF_OPER, LINK_DOWN, LINK_UP,
     POLL_INTERVAL, POLL_OIDS, SIMULATOR, SYS_NAME, SYSLOG_PORT, TRAP_OID, TRAP_PORT, safe_syslog, utc_now,
 )
 from snmp_wire import MAX_PACKET, read_answer, read_request, trap_bindings
 
 MAX_SPOOL = 2048
+LAB_PORTS = {f"port-{slot}" for slot in range(1, len(DEVICES) + 1)}
 BATCH_SIZE = 60
 SYSLOG = re.compile(
     r"<([0-9]{1,3})>1 (\S+) ([a-z0-9-]{1,64}) pulse-sim - ([0-9a-f]{32}) - ([^\r\n]{1,256})\Z",
@@ -45,6 +47,11 @@ def parse_trap(packet, community):
     operation = {LINK_DOWN: ("down", 13), LINK_UP: ("up", 9)}
     name = data[SYS_NAME].prettyPrint()
     oid = str(data[TRAP_OID])
+    if oid not in operation:
+        return {"id":identifier("trap",name,data[EVENT_ID_OID].prettyPrint()),
+                "source":"trap","device":name,"at":fixture_time(data[EVENT_TIME_OID].prettyPrint()),
+                "trap_oid":oid,"severity":13 if oid in NOTICES else 9,
+                "message":NOTICES.get(oid,("other","Unclassified notification"))[1]}
     state, severity = operation[oid]
     if int(data[IF_INDEX]) != 1 or int(data[IF_OPER]) != (1 if state == "up" else 2):
         raise ValueError("Inconsistent trap interface state")
@@ -57,12 +64,19 @@ def parse_trap(packet, community):
 
 
 def parse_syslog(packet):
-    if len(packet) > 512:
+    if len(packet) > 8192:
         raise ValueError("Syslog fixture exceeds its size limit")
     match = SYSLOG.fullmatch(packet.decode("utf-8"))
     if not match:
-        raise ValueError("Expected the simulator's RFC 5424 envelope")
-    priority, stamp, name, origin_id, body = match.groups()
+        # RFC 3164 or an RFC 5424 application without a fixture message ID.
+        other = re.fullmatch(r"<([0-9]{1,3})>(?:[A-Z][a-z]{2} +[0-9]{1,2} [0-9:]{8}|1 [^ ]+) ([a-z0-9-]{1,48}) (.+)", packet.decode())
+        if not other:
+            raise ValueError("Unexpected syslog header")
+        priority,name,body = other.groups()
+        stamp,origin_id = utc_now().isoformat(),uuid4().hex
+        body = body.rsplit(": ",1)[-1].rsplit(" - ",1)[-1]
+    else:
+        priority, stamp, name, origin_id, body = match.groups()
     priority = int(priority)
     if priority > 191 or not body.isprintable():
         raise ValueError("Invalid syslog fixture fields")
@@ -146,17 +160,48 @@ class Collector:
         self.last_poll_at = None
         self.poll_duration_ms = None
         self.poll_ok = 0
+        self.icmp = {"icmp_status": "waiting"}
         self.last_ack = None
         self.community = os.environ["PULSE_SNMP_COMMUNITY"].encode()
         self.secret = os.environ["PULSE_COLLECTOR_KEY"]
+        self.publisher = None
+        self.kafka_acked = self.kafka_failures = 0
+        if os.getenv("PULSE_KAFKA") == "1":
+            from network_stream import Publisher
+            self.publisher = Publisher()
 
     def post(self, path, data):
         request = Request(
             f"http://api:8000/api/v1/internal/network/{path}", data=json.dumps(data).encode(),
             headers={"Authorization": f"Bearer {self.secret}", "Content-Type": "application/json"}, method="POST",
         )
-        with urlopen(request, timeout=4) as response:
+        with urlopen(request, timeout=11 if path == "sample" else 4) as response:
             return json.loads(response.read())
+
+    async def probe_host(self):
+        """One unprivileged echo to the shared lab host. No user-supplied targets."""
+        if not self.simulator_address:
+            return {"icmp_status": "unresolved"}
+        loop = asyncio.get_running_loop()
+        payload = os.urandom(8)
+        # Linux ping sockets fill in the identifier and checksum.
+        packet = struct.pack("!BBHHH", 8, 0, 0, 0, 1) + payload
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP) as client:
+                client.setblocking(False)
+                # This numeric datagram endpoint is already resolved. Asyncio's
+                # getaddrinfo path rejects IPPROTO_ICMP on Linux.
+                client.connect((self.simulator_address, 0))
+                start = loop.time()
+                await loop.sock_sendall(client, packet)
+                reply = await asyncio.wait_for(loop.sock_recv(client, 64), timeout=1)
+                if reply[:2] == b"\x00\x00" and reply[8:] == payload:
+                    return {"icmp_status": "reachable", "icmp_ms": round((loop.time() - start) * 1000, 3)}
+        except TimeoutError:
+            return {"icmp_status": "timeout"}
+        except OSError:
+            return {"icmp_status": "unavailable"}
+        return {"icmp_status": "invalid"}
 
     async def poll_device(self, name, port):
         item = {"id": str(uuid4()), "source": "poll", "device": name, "at": utc_now().isoformat(), "reading": None}
@@ -168,15 +213,19 @@ class Collector:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
                 client.setblocking(False)
                 await loop.sock_connect(client, (self.simulator_address, port))
+                sent = loop.time()
                 await loop.sock_sendall(client, packet)
                 raw = await asyncio.wait_for(loop.sock_recv(client, MAX_PACKET + 1), timeout=1.5)
-            hostname, uptime, state, received, transmitted, errors = read_answer(
+                latency = round((loop.time() - sent) * 1_000_000)
+            hostname, uptime, state, received, transmitted, errors, neighbor, remote = read_answer(
                 raw, self.community, request_id, POLL_OIDS,
             )
             state = {1: "up", 2: "down"}.get(int(state), "unknown")
             if hostname.prettyPrint() != name:
                 raise ValueError("Mismatched simulator device identity")
             item["reading"] = {
+                "latency_us": latency, "upstream": neighbor.prettyPrint() if neighbor.prettyPrint() in DEVICES else None,
+                "remote_port": remote.prettyPrint() if remote.prettyPrint() in LAB_PORTS else None,
                 "interface_state": state, "uptime_ticks": int(uptime),
                 "in_octets": int(received), "out_octets": int(transmitted), "in_errors": int(errors),
             }
@@ -189,7 +238,8 @@ class Collector:
         await self.address_checked.wait()
         while True:
             started = loop.time()
-            readings = await asyncio.gather(*(self.poll_device(name, port) for name, port in DEVICES.items()))
+            self.icmp, *readings = await asyncio.gather(
+                self.probe_host(), *(self.poll_device(name, port) for name, port in DEVICES.items()))
             self.spool.add(readings)
             self.last_poll_at = utc_now().isoformat()
             self.poll_duration_ms = round((loop.time() - started) * 1000)
@@ -212,9 +262,14 @@ class Collector:
             batch = self.spool.next_batch()
             if batch:
                 try:
-                    await asyncio.to_thread(self.post, "observations", {"items": batch})
-                except (URLError, ValueError, TimeoutError):
-                    pass
+                    if self.publisher:
+                        await asyncio.to_thread(self.publisher.publish, batch)
+                        self.kafka_acked += len(batch)
+                    else:
+                        await asyncio.to_thread(self.post, "observations", {"items": batch})
+                except (OSError, ValueError):
+                    if self.publisher:
+                        self.kafka_failures += 1
                 else:
                     self.spool.acknowledge(batch)
                     self.last_ack = utc_now().isoformat()
@@ -226,12 +281,39 @@ class Collector:
                 "last_poll_at": self.last_poll_at, "poll_duration_ms": self.poll_duration_ms,
                 "poll_ok": self.poll_ok, "spool_depth": self.spool.depth(), "last_ack": self.last_ack,
                 **self.spool.health(),
+                **self.icmp,
+                "transport": "kafka" if self.publisher else "direct",
+                "kafka_acked": self.kafka_acked, "kafka_failures": self.kafka_failures,
             }
             try:
                 await asyncio.to_thread(self.post, "heartbeat", state)
             except (URLError, ValueError, TimeoutError):
                 pass
             await asyncio.sleep(HEARTBEAT_INTERVAL)
+
+    async def monitored(self):
+        tasks = {}
+        async def watch(name):
+            while True:
+                start = asyncio.get_running_loop().time()
+                try:
+                    item = await asyncio.to_thread(self.post, "sample", {"device": name})
+                    self.spool.add([item])
+                except (OSError, ValueError):
+                    # A gateway outage is missing coverage, not evidence the device failed.
+                    pass
+                await asyncio.sleep(max(1, POLL_INTERVAL + start - asyncio.get_running_loop().time()))
+        while True:
+            try:
+                approved = set(await asyncio.to_thread(self.post, "targets", {}))
+                for name in tasks.keys() - approved:
+                    tasks.pop(name).cancel()
+                for name in approved:
+                    if name not in tasks or tasks[name].done():
+                        tasks[name] = asyncio.create_task(watch(name))
+            except (OSError, ValueError):
+                pass
+            await asyncio.sleep(5)
 
     async def run(self):
         loop = asyncio.get_running_loop()
@@ -246,7 +328,7 @@ class Collector:
             transports.append(transport)
         print(f"Listening for lab traps and syslog; polling {len(DEVICES)} fixture devices.")
         try:
-            await asyncio.gather(self.refresh_simulator_address(), self.poll(), self.flush(), self.heartbeat())
+            await asyncio.gather(self.refresh_simulator_address(), self.poll(), self.monitored(), self.flush(), self.heartbeat())
         finally:
             for transport in transports:
                 transport.close()

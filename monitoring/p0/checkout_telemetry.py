@@ -1,6 +1,7 @@
 """OTLP encoders for measured checkout and agent activity."""
 
 import json
+import os
 from time import time_ns
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -32,7 +33,7 @@ def attribute(name, value):
 
 def resource(service):
     return {"attributes": [
-        attribute("service.name", service), attribute("deployment.environment.name", "p0-sandbox"),
+        attribute("service.name", service), attribute("deployment.environment.name", os.getenv("PULSE_ENVIRONMENT", "p0-sandbox")),
     ]}
 
 

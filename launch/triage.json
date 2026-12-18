@@ -1,0 +1,14 @@
+[
+  {
+    "name": "Circuit triage assistant",
+    "calls": 1,
+    "tokens": 66,
+    "cost": 0
+  },
+  {
+    "name": "Network evidence reviewer",
+    "calls": 1,
+    "tokens": 69,
+    "cost": 0
+  }
+]
